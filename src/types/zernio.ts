@@ -57,12 +57,15 @@ export type ZernioMessage = {
   source?: string | null;
 };
 
+// Verificado contra payloads reales (2026-11-30): no viene foto del participante.
 export type ZernioConversation = {
   id?: string;
+  platformConversationId?: string | null;
   participantId?: string | null;
   participantName?: string | null;
   participantUsername?: string | null;
   participantPicture?: string | null;
+  contactId?: string | null;
   [key: string]: unknown;
 };
 

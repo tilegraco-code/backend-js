@@ -98,6 +98,14 @@ export const zernioWebhookService = {
       return { ok: true, skipped: 'own_api_echo' };
     }
 
+    // Meta a veces re-entrega un mensaje ya recibido como "no disponible" (código
+    // 131060): mismo id, texto "[Unsupported message]". Visto en producción 1 s
+    // después del original. No es un mensaje del contacto.
+    if (payload.metadata && 'unsupported' in payload.metadata) {
+      log.info({ accountId, messageId: msg.id, unsupported: payload.metadata.unsupported }, 'zernio: mensaje no soportado — ignorado');
+      return { ok: true, skipped: 'unsupported' };
+    }
+
     const inbox = await resolveInbox(accountId);
     if (!inbox) {
       log.warn({ accountId }, 'zernio: cuenta sin inbox — ignorado');
@@ -107,6 +115,15 @@ export const zernioWebhookService = {
       log.warn({ accountId, inbox_id: inbox.id }, 'zernio: mensaje en inbox suspendido — ignorado');
       return { ok: true, skipped: 'inbox_suspended' };
     }
+
+    // Zernio entrega at-least-once. El duplicado se corta ANTES de tocar el chat: si
+    // no, pisa el preview y suma un no leído aunque el insert del mensaje falle después.
+    const { data: dup } = await supabase
+      .from('unipile_messages')
+      .select('message_id')
+      .eq('message_id', msg.id)
+      .maybeSingle();
+    if (dup) return { ok: true, skipped: 'duplicate' };
 
     const text = (msg.text ?? '').trim();
     const pending = toPending(msg.attachments);
