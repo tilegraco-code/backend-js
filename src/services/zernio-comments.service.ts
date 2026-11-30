@@ -131,7 +131,7 @@ export const zernioCommentsService = {
 
     const { data: inbox } = await supabase
       .from('unipile_inboxes')
-      .select('id, client_id, workflow_id, suspended')
+      .select('id, client_id, workflow_id, suspended, comments_enabled')
       .eq('account_id', accountId)
       .eq('source', 'zernio')
       .maybeSingle();
@@ -163,6 +163,8 @@ export const zernioCommentsService = {
     }
 
     if (inbox.suspended === true) return patch(c.id, { status: 'skipped', error: 'inbox_suspended' });
+    // Opcional por canal y apagado por defecto: la respuesta pública la ve todo el mundo.
+    if (inbox.comments_enabled !== true) return patch(c.id, { status: 'skipped', error: 'comentarios_apagados' });
 
     const { data: wf } = inbox.workflow_id
       ? await supabase.from('workflow').select('agent_id, active').eq('id', inbox.workflow_id).maybeSingle()

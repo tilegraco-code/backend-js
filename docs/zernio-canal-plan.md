@@ -176,6 +176,9 @@ aceptar Instagram/Messenger nuevos.
   historial). No consume cupo. Botón "Reconectar" para canales de Zernio caídos o con error.
 - DMs: mismo flujo que WhatsApp. Ventanas: Buddy 24 h; persona desde la bandeja hasta 7 días
   con `messageTag: HUMAN_AGENT` (`fromHuman` en sendOutgoing, lo pone /api/messages/send).
+- Comentarios: OPCIONALES por canal (`unipile_inboxes.comments_enabled`, apagado por defecto;
+  se prende en Canales → "Comentarios" → `/dashboard/connect/comentarios/[inboxId]`). Apagado,
+  se guardan como `skipped` y no se responden.
 - Comentarios (`zernio-comments.service.ts`, tabla `zernio_comments`): solo top-level y de
   otra persona. Thread del agente `zc:{commentId}` con `instructions`. Privado primero; la
   pública (4 frases rotadas con @usuario) solo si el privado salió. El `message.sent` de la
