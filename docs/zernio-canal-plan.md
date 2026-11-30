@@ -191,3 +191,18 @@ aceptar Instagram/Messenger nuevos.
 - Webhook de Zernio suscripto a: message.received/sent/failed, account.connected/disconnected/
   restricted/recovered, comment.received.
 - Pendiente: TikTok (DMs solo respuesta, 10 mensajes en 48 h; comentarios), prueba real de IG/FB.
+
+## Campañas por palabra clave en comentarios (2026-11-30)
+
+- Tabla `zernio_comment_rules` (por canal): palabra clave, mensaje privado fijo, respuesta
+  pública opcional (`{usuario}`), publicación opcional (link), archivo opcional.
+- Al llegar un comentario, ANTES del Buddy: primera regla activa cuya palabra aparece como
+  palabra completa (sin mayúsculas ni tildes) y, si tiene publicación, que sea esa
+  (Instagram: compara el shortcode de /p/ /reel/ /reels/ /tv/). Coincide → privado fijo +
+  pública de la campaña (o la rotativa). No coincide → Buddy si `comments_enabled`.
+  Las campañas funcionan aunque el Buddy esté apagado. No cuentan como uso del Buddy.
+- Archivo: la respuesta privada de Meta solo admite texto → link permanente
+  `{DASHBOARD_URL}/f/{file_token}` que redirige a una URL firmada (10 min) del bucket privado
+  `chat-attachments` (`comment-rules/{cliente}/…`). Se sube directo a Storage con URL firmada.
+  Borrar la campaña borra el archivo y el link deja de andar.
+- `zernio_comments.rule_id` registra qué campaña respondió (contador en la UI).

@@ -10,6 +10,12 @@ import { invokeAgent, recordAgentUse } from './agent-runtime.service';
 import { ZernioApiError, zernioApiService } from './zernio-api.service';
 import { providerFromPlatform } from './zernio.service';
 import type { ZernioWebhookPayload } from '../types/zernio';
+import {
+  buildPrivateMessage,
+  buildPublicReply,
+  pickRule,
+  type CommentRule,
+} from './zernio-comment-rules.shape';
 
 export const COMMENT_PLATFORMS = new Set(['instagram', 'facebook']);
 /** Ventana en la que el chat de DM recibe el contexto del comentario que lo originó. */
@@ -163,7 +169,22 @@ export const zernioCommentsService = {
     }
 
     if (inbox.suspended === true) return patch(c.id, { status: 'skipped', error: 'inbox_suspended' });
-    // Opcional por canal y apagado por defecto: la respuesta pública la ve todo el mundo.
+
+    // Campañas por palabra clave: mensaje fijo del cliente, sin Buddy. Aplican aunque
+    // la respuesta del Buddy esté apagada (así se pueden hacer solo campañas).
+    const { data: rules } = await supabase
+      .from('zernio_comment_rules')
+      .select('id, keyword, private_message, public_reply, post_url, file_name, file_token, enabled')
+      .eq('inbox_id', inbox.id)
+      .eq('enabled', true)
+      .order('id', { ascending: true });
+    const rule = pickRule((rules ?? []) as CommentRule[], { text: row.text, permalink: row.post_permalink });
+    if (rule) {
+      await this.replyWithRule({ ...row, rule }, cLog);
+      return;
+    }
+
+    // Respuesta del Buddy: opcional por canal y apagada por defecto (la pública la ve todo el mundo).
     if (inbox.comments_enabled !== true) return patch(c.id, { status: 'skipped', error: 'comentarios_apagados' });
 
     const { data: wf } = inbox.workflow_id
@@ -235,6 +256,50 @@ export const zernioCommentsService = {
       // La privada ya salió: que falle la pública no es grave.
       cLog.warn({ err }, 'zernio comentarios: la respuesta pública falló');
     }
+  },
+
+  /**
+   * Respuesta de una campaña: privado fijo (con el link al archivo, si hay) y la
+   * pública de la campaña o la rotativa. No usa IA, así que no cuenta como uso del Buddy.
+   */
+  async replyWithRule(
+    input: {
+      comment_id: string;
+      account_id: string;
+      platform_post_id: string;
+      author_username: string | null;
+      rule: CommentRule;
+    },
+    log: FastifyBaseLogger,
+  ) {
+    const { comment_id: commentId, account_id: accountId, platform_post_id: postId, rule } = input;
+    const message = buildPrivateMessage(rule, process.env.DASHBOARD_URL ?? null);
+    await patch(commentId, { rule_id: rule.id });
+
+    try {
+      const sent = await zernioApiService.privateReply({ accountId, postId, commentId, text: message });
+      await patch(commentId, { status: 'replied', private_reply: message, private_reply_message_id: sent.messageId ?? null });
+    } catch (err) {
+      const d = errorDetails(err);
+      log.error({ err, details: d, ruleId: rule.id }, 'zernio campañas: la respuesta privada falló');
+      await patch(commentId, {
+        status: 'failed',
+        private_reply: message,
+        error: d.privateReplyConsumed ? 'private_reply_consumed' : String(d.privateReplyOutcome ?? (err as Error).message),
+      });
+      return;
+    }
+
+    const publicText = rule.public_reply?.trim()
+      ? buildPublicReply(rule.public_reply, input.author_username)
+      : publicReplyFor(commentId, input.author_username);
+    try {
+      const pub = await zernioApiService.replyToComment({ accountId, postId, commentId, text: publicText });
+      await patch(commentId, { public_reply: publicText, public_reply_id: pub.commentId ?? null });
+    } catch (err) {
+      log.warn({ err, ruleId: rule.id }, 'zernio campañas: la respuesta pública falló');
+    }
+    log.info({ commentId, ruleId: rule.id }, 'zernio campañas: comentario respondido con la campaña');
   },
 
   /**
