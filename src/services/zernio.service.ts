@@ -17,6 +17,8 @@ export function providerFromPlatform(platform: string | null | undefined): strin
       return 'MESSENGER';
     case 'telegram':
       return 'TELEGRAM';
+    case 'tiktok':
+      return 'TIKTOK';
     case 'twitter':
       return 'TWITTER';
     default:
@@ -51,6 +53,8 @@ export function platformFromProvider(provider: string | null | undefined): Zerni
       return 'instagram';
     case 'MESSENGER':
       return 'facebook';
+    case 'TIKTOK':
+      return 'tiktok';
     default:
       return null;
   }

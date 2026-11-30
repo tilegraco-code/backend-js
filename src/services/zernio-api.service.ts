@@ -55,7 +55,7 @@ async function request<T>(
   return data as T;
 }
 
-export type ZernioConnectPlatform = 'whatsapp' | 'instagram' | 'facebook';
+export type ZernioConnectPlatform = 'whatsapp' | 'instagram' | 'facebook' | 'tiktok';
 
 export type ZernioProfile = { _id: string; name: string; externalId?: string | null };
 export type ZernioAccount = {

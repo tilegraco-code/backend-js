@@ -16,6 +16,21 @@ const WHATSAPP_WINDOW_MS = 24 * 60 * 60 * 1000;
 // hasta 7 días con la etiqueta HUMAN_AGENT.
 const META_WINDOW_MS = 24 * 60 * 60 * 1000;
 const META_HUMAN_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+// TikTok: solo se responde; hasta 10 mensajes en las 48 h siguientes al último del contacto.
+const TIKTOK_WINDOW_MS = 48 * 60 * 60 * 1000;
+const TIKTOK_MAX_REPLIES = 10;
+
+/** Salientes desde el último mensaje del contacto (para el tope de TikTok). */
+async function outgoingSinceLastIncoming(chatId: string, sinceMs: number): Promise<number> {
+  const since = new Date(Date.now() - sinceMs).toISOString();
+  const { count } = await supabase
+    .from('unipile_messages')
+    .select('message_id', { count: 'exact', head: true })
+    .eq('chat_id', chatId)
+    .eq('direction', 'outgoing')
+    .gt('created_at', since);
+  return count ?? 0;
+}
 
 /** Milisegundos desde el último mensaje del contacto (Infinity si nunca escribió). */
 async function sinceLastIncoming(chatId: string): Promise<number> {
@@ -179,6 +194,22 @@ async function sendOutgoing(
               status: 422,
               error: 'Pasaron más de 24 h desde el último mensaje del contacto: WhatsApp solo permite enviar un template aprobado',
             };
+          }
+          if (provider === 'TIKTOK') {
+            if (since >= TIKTOK_WINDOW_MS) {
+              return {
+                ok: false,
+                status: 422,
+                error: 'Pasaron más de 48 h desde el último mensaje del contacto: TikTok no permite responderle',
+              };
+            }
+            if ((await outgoingSinceLastIncoming(chatId, since)) >= TIKTOK_MAX_REPLIES) {
+              return {
+                ok: false,
+                status: 422,
+                error: 'TikTok permite hasta 10 respuestas por cada mensaje del contacto: esperá a que vuelva a escribir',
+              };
+            }
           }
           if ((provider === 'INSTAGRAM' || provider === 'MESSENGER') && since >= META_WINDOW_MS) {
             if (!fromHuman || since >= META_HUMAN_WINDOW_MS) {

@@ -35,3 +35,14 @@ test('no procesa comentarios propios ni respuestas dentro de un hilo (no toca la
     log,
   );
 });
+
+test('TikTok: recorta en la última palabra que entra, con "…"', async () => {
+  const { fitComment, TIKTOK_COMMENT_MAX } = await import('./zernio-comments.service');
+  assert.equal(fitComment('  ¡Hola!  Gracias por comentar  '), '¡Hola! Gracias por comentar');
+  const long = 'Hola, sí, tenemos envíos a todo el país y el pedido llega en 3 a 5 días hábiles; si querés te paso el detalle de los costos por mensaje directo así lo vemos juntos 🙌';
+  const out = fitComment(long);
+  assert.ok(out.length <= TIKTOK_COMMENT_MAX, String(out.length));
+  assert.ok(out.endsWith('…'));
+  assert.ok(long.startsWith(out.slice(0, -1)), 'no corta a mitad de palabra');
+  assert.doesNotMatch(out, /[,;:]…$/);
+});

@@ -2,7 +2,7 @@ import { FastifyInstance } from 'fastify';
 import { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { signState, verifyStateData } from '../lib/oauth-state';
-import { zernioApiService } from '../services/zernio-api.service';
+import { zernioApiService, type ZernioConnectPlatform } from '../services/zernio-api.service';
 import { ZernioConnectError, zernioService } from '../services/zernio.service';
 import { TemplateError, zernioTemplatesService } from '../services/zernio-templates.service';
 import { TEMPLATE_CATEGORIES, TEMPLATE_LANGUAGES } from '../services/zernio-templates.shape';
@@ -41,7 +41,7 @@ export async function zernioOauthRoutes(app: FastifyInstance): Promise<void> {
       const clientId = data?.client_id;
       if (!clientId) return reply.redirect(dashboardUrl('error'));
       const platform = (data.platform ?? 'whatsapp') as string;
-      if (!['whatsapp', 'instagram', 'facebook'].includes(platform)) {
+      if (!['whatsapp', 'instagram', 'facebook', 'tiktok'].includes(platform)) {
         return reply.redirect(dashboardUrl('error'));
       }
       const reconnectInboxId = data.reconnect_inbox_id ? Number(data.reconnect_inbox_id) : null;
@@ -61,16 +61,13 @@ export async function zernioOauthRoutes(app: FastifyInstance): Promise<void> {
           profileId = target.profileId;
           reconnectAccountId = target.accountId;
         } else {
-          profileId = await zernioService.profileForNewAccount(
-            clientId,
-            platform as 'whatsapp' | 'instagram' | 'facebook',
-          );
+          profileId = await zernioService.profileForNewAccount(clientId, platform as ZernioConnectPlatform);
         }
         // Re-firmado: el ts arranca ahora y no cuando el dashboard armó el link.
         const state = signState(clientId);
         const redirectUrl = `${publicUrl}/api/zernio/callback?state=${encodeURIComponent(state)}`;
         const authUrl = await zernioApiService.getConnectUrl({
-          platform: platform as 'whatsapp' | 'instagram' | 'facebook',
+          platform: platform as ZernioConnectPlatform,
           profileId,
           redirectUrl,
           reconnectAccountId,

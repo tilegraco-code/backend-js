@@ -17,7 +17,23 @@ import {
   type CommentRule,
 } from './zernio-comment-rules.shape';
 
-export const COMMENT_PLATFORMS = new Set(['instagram', 'facebook']);
+export const COMMENT_PLATFORMS = new Set(['instagram', 'facebook', 'tiktok']);
+/** Donde Meta permite responder un comentario por privado. TikTok no: ahí se responde en público. */
+const PRIVATE_REPLY_PLATFORMS = new Set(['instagram', 'facebook']);
+/**
+ * Tope de un comentario de TikTok. No está en las docs de Zernio: es el límite conocido de
+ * la app (150). Si TikTok lo rechaza igual, queda en el error del comentario.
+ */
+export const TIKTOK_COMMENT_MAX = 150;
+
+/** Corta en la última palabra que entra, con "…". */
+export function fitComment(text: string, max = TIKTOK_COMMENT_MAX): string {
+  const t = text.trim().replace(/\s+/g, ' ');
+  if (t.length <= max) return t;
+  const cut = t.slice(0, max - 1);
+  const lastSpace = cut.lastIndexOf(' ');
+  return `${(lastSpace > max * 0.6 ? cut.slice(0, lastSpace) : cut).replace(/[\s,;:.-]+$/, '')}…`;
+}
 /** Ventana en la que el chat de DM recibe el contexto del comentario que lo originó. */
 const ORIGIN_CONTEXT_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -44,6 +60,18 @@ export function commentChatId(commentId: string): string {
 }
 
 function buildInstructions(input: { platform: string; postContent: string | null; permalink: string | null }): string {
+  if (input.platform === 'tiktok') {
+    const reglas = [
+      'Alguien comentó un video de TikTok. Tu respuesta se publica DEBAJO DEL COMENTARIO: la ve todo el mundo, no solo quien comentó.',
+      `Máximo ${TIKTOK_COMMENT_MAX} caracteres, en una sola línea, tono cercano. Sin links, teléfonos ni emails.`,
+      'Si la consulta necesita datos personales o más detalle, invitá a seguir por mensaje directo.',
+      'Si no tenés información para responder con seguridad, usá la herramienta transferir_conversacion en lugar de inventar.',
+    ];
+    const bloques = [`[Reglas]\n${reglas.map((r) => `- ${r}`).join('\n')}`];
+    if (input.postContent?.trim()) bloques.push(`[Video comentado]\nDescripción: ${input.postContent.trim().slice(0, 1500)}`);
+    bloques.push('[Comentario]');
+    return bloques.join('\n\n');
+  }
   const red = input.platform === 'facebook' ? 'Facebook' : 'Instagram';
   const reglas = [
     `Alguien comentó una publicación de ${red}. Tu respuesta le llega por MENSAJE PRIVADO (DM), no en los comentarios: ahí ya se le respondió en público que le escribimos por privado.`,
@@ -88,7 +116,7 @@ async function surfaceForHuman(row: {
     workflow_id: row.workflow_id,
     state: 'human',
     provider: providerFromPlatform(row.platform),
-    contact_name: row.author_name || row.author_username || 'Usuario Desconocido',
+    contact_name: row.author_name || row.author_username || (row.platform === 'tiktok' ? 'Usuario de TikTok' : 'Usuario Desconocido'),
     contact_handle: row.author_username ? `@${row.author_username.replace(/^@/, '')}` : null,
     last_message_preview: preview.slice(0, 120),
     last_message_at: row.commented_at,
@@ -224,6 +252,24 @@ export const zernioCommentsService = {
       return;
     }
 
+    // TikTok no tiene respuesta privada a comentarios: la del Buddy va en público.
+    if (!PRIVATE_REPLY_PLATFORMS.has(platform)) {
+      const text = fitComment(reply);
+      try {
+        const pub = await zernioApiService.replyToComment({ accountId, postId: platformPostId, commentId: c.id, text });
+        await patch(c.id, { status: 'replied', public_reply: text, public_reply_id: pub.commentId ?? null });
+      } catch (err) {
+        cLog.error({ err }, 'zernio comentarios: la respuesta pública falló');
+        await patch(c.id, { status: 'failed', public_reply: text, error: (err as Error).message });
+        return;
+      }
+      await recordAgentUse(
+        { agentId: wf.agent_id, clientId: row.client_id, channel, question: row.text, response: text, usage: result.usage },
+        cLog,
+      );
+      return;
+    }
+
     // 1. Privado primero: la respuesta pública dice "te escribimos por privado", así que
     // solo sale si el privado salió.
     try {
@@ -267,14 +313,30 @@ export const zernioCommentsService = {
       comment_id: string;
       account_id: string;
       platform_post_id: string;
+      platform: string;
       author_username: string | null;
       rule: CommentRule;
     },
     log: FastifyBaseLogger,
   ) {
     const { comment_id: commentId, account_id: accountId, platform_post_id: postId, rule } = input;
-    const message = buildPrivateMessage(rule, process.env.DASHBOARD_URL ?? null);
     await patch(commentId, { rule_id: rule.id });
+
+    // TikTok: el mensaje de la campaña se publica como respuesta al comentario (sin link:
+    // en un comentario público no es clickeable y lo vería todo el mundo).
+    if (!PRIVATE_REPLY_PLATFORMS.has(input.platform)) {
+      const text = fitComment(rule.private_message);
+      try {
+        const pub = await zernioApiService.replyToComment({ accountId, postId, commentId, text });
+        await patch(commentId, { status: 'replied', public_reply: text, public_reply_id: pub.commentId ?? null });
+      } catch (err) {
+        log.error({ err, ruleId: rule.id }, 'zernio campañas: la respuesta pública falló');
+        await patch(commentId, { status: 'failed', public_reply: text, error: (err as Error).message });
+      }
+      return;
+    }
+
+    const message = buildPrivateMessage(rule, process.env.DASHBOARD_URL ?? null);
 
     try {
       const sent = await zernioApiService.privateReply({ accountId, postId, commentId, text: message });
@@ -415,10 +477,23 @@ export const zernioCommentsService = {
     const commentId = chatId.slice(3);
     const { data: c } = await supabase
       .from('zernio_comments')
-      .select('comment_id, account_id, platform_post_id, private_reply_message_id, author_username')
+      .select('comment_id, account_id, platform, platform_post_id, private_reply_message_id, public_reply_id, author_username')
       .eq('comment_id', commentId)
       .maybeSingle();
     if (!c) throw new CommentReplyError('Comentario no encontrado', 404);
+
+    // TikTok: la persona responde en público, debajo del comentario.
+    if (!PRIVATE_REPLY_PLATFORMS.has(c.platform)) {
+      const out = fitComment(text);
+      try {
+        const pub = await zernioApiService.replyToComment({ accountId: c.account_id, postId: c.platform_post_id, commentId, text: out });
+        await patch(commentId, { status: 'replied', public_reply: out, public_reply_id: pub.commentId ?? null });
+        return { messageId: pub.commentId ?? `zcp:${commentId}:${Date.now()}` };
+      } catch (err) {
+        log.error({ err }, 'zernio comentarios: respuesta pública (humano) falló');
+        throw new CommentReplyError('TikTok rechazó la respuesta', 422);
+      }
+    }
     if (c.private_reply_message_id) {
       throw new CommentReplyError('Ya se respondió este comentario por privado: seguí la conversación en el chat de DM', 422);
     }

@@ -206,3 +206,15 @@ aceptar Instagram/Messenger nuevos.
   `chat-attachments` (`comment-rules/{cliente}/…`). Se sube directo a Storage con URL firmada.
   Borrar la campaña borra el archivo y el link deja de andar.
 - `zernio_comments.rule_id` registra qué campaña respondió (contador en la UI).
+
+## TikTok (2026-11-30)
+
+- Alta vía Zernio (`platform=tiktok`, app TikTok for Business). Requiere cuenta TikTok
+  Business registrada fuera de la UE, Suiza y Reino Unido.
+- DMs: solo respuesta; hasta 10 salientes en las 48 h siguientes al último mensaje del contacto
+  (lo corta `outgoingMessageService` con un 422 claro).
+- Comentarios (decisión del usuario: responder en público): TikTok no tiene respuesta privada
+  a comentarios. El Buddy responde debajo del comentario (≤150 caracteres, `fitComment` recorta
+  en la última palabra) y las campañas publican su mensaje como respuesta (sin archivo ni link).
+  Mismo interruptor `comments_enabled`, apagado por defecto. El límite de 150 no está en las docs
+  de Zernio: confirmar con la prueba real.
