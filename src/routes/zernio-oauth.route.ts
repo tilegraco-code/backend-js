@@ -1,0 +1,126 @@
+import { FastifyInstance } from 'fastify';
+import { ZodTypeProvider } from 'fastify-type-provider-zod';
+import { z } from 'zod';
+import { signState, verifyStateData } from '../lib/oauth-state';
+import { zernioApiService } from '../services/zernio-api.service';
+import { ZernioConnectError, zernioService } from '../services/zernio.service';
+
+// El alta pasa por el Embedded Signup de Meta y en coexistencia el cliente tiene que
+// escanear un QR desde la app: lleva más que los 10 min por defecto del state.
+const STATE_MAX_AGE_MS = 60 * 60_000;
+
+// Alta de canales vía Zernio ("WhatsApp Oficial"). PÚBLICAS: las pega el navegador.
+// La seguridad la da el `state` firmado (igual que MercadoLibre) más la verificación
+// de que la cuenta conectada pertenezca a un profile del cliente.
+export async function zernioOauthRoutes(app: FastifyInstance): Promise<void> {
+  const r = app.withTypeProvider<ZodTypeProvider>();
+
+  function dashboardUrl(status: string): string {
+    const base = (process.env.DASHBOARD_URL ?? '').replace(/\/$/, '');
+    return `${base}/dashboard/connect?zernio=${encodeURIComponent(status)}`;
+  }
+
+  // GET /api/zernio/connect?state=… → redirige al alta de Meta.
+  r.get(
+    '/connect',
+    {
+      schema: {
+        tags: ['zernio'],
+        summary: 'Inicia el alta de WhatsApp Oficial (coexistencia) vía Zernio',
+        querystring: z.object({ state: z.string().min(1) }),
+      },
+    },
+    async (request, reply) => {
+      const clientId = verifyStateData(request.query.state)?.client_id;
+      if (!clientId) return reply.redirect(dashboardUrl('error'));
+
+      const publicUrl = (process.env.PUBLIC_URL ?? '').replace(/\/$/, '');
+      if (!publicUrl) {
+        request.log.error('PUBLIC_URL no configurada (la necesita el redirect de Zernio)');
+        return reply.redirect(dashboardUrl('error'));
+      }
+
+      try {
+        const profileId = await zernioService.profileForNewWhatsapp(clientId);
+        // Re-firmado: el ts arranca ahora y no cuando el dashboard armó el link.
+        const state = signState(clientId);
+        const redirectUrl = `${publicUrl}/api/zernio/callback?state=${encodeURIComponent(state)}`;
+        const authUrl = await zernioApiService.getWhatsappConnectUrl({ profileId, redirectUrl });
+        return reply.redirect(authUrl);
+      } catch (err) {
+        request.log.error({ err, clientId }, 'zernio: no se pudo iniciar el alta');
+        return reply.redirect(dashboardUrl('error'));
+      }
+    },
+  );
+
+  // GET /api/zernio/callback?state=&connected=&profileId=&accountId=&error=
+  r.get(
+    '/callback',
+    {
+      schema: {
+        tags: ['zernio'],
+        summary: 'Vuelta del alta de Zernio',
+        querystring: z
+          .object({
+            state: z.string().optional(),
+            accountId: z.string().optional(),
+            profileId: z.string().optional(),
+            error: z.string().optional(),
+          })
+          .passthrough(),
+      },
+    },
+    async (request, reply) => {
+      const { state, accountId, profileId, error } = request.query;
+
+      if (error) {
+        // Errores de Zernio con sentido para el usuario (connection_cancelled,
+        // whatsapp_number_already_connected, …): el dashboard los traduce.
+        request.log.warn({ error }, 'zernio: alta con error');
+        return reply.redirect(dashboardUrl(error));
+      }
+
+      const clientId = state ? verifyStateData(state, STATE_MAX_AGE_MS)?.client_id : null;
+      if (!clientId || !accountId || !profileId) {
+        return reply.redirect(dashboardUrl('error'));
+      }
+
+      try {
+        await zernioService.finalizeConnection({ clientId, accountId, profileId }, request.log);
+        return reply.redirect(dashboardUrl('connected'));
+      } catch (err) {
+        const code = err instanceof ZernioConnectError ? err.code : 'error';
+        request.log.error({ err, clientId, accountId }, 'zernio: falló el cierre del alta');
+        return reply.redirect(dashboardUrl(code === 'error' ? 'error' : 'forbidden'));
+      }
+    },
+  );
+}
+
+// Rutas internas (x-internal-token / Bearer INTERNAL_API_KEY), para el dashboard.
+export async function zernioRoutes(app: FastifyInstance): Promise<void> {
+  const r = app.withTypeProvider<ZodTypeProvider>();
+
+  // DELETE /api/zernio/inboxes/:id?client_id= → borra la cuenta en Zernio y la fila.
+  r.delete(
+    '/inboxes/:id',
+    {
+      schema: {
+        tags: ['zernio'],
+        summary: 'Elimina un canal de Zernio',
+        params: z.object({ id: z.coerce.number().int().positive() }),
+        querystring: z.object({ client_id: z.coerce.number().int().positive() }),
+      },
+    },
+    async (request, reply) => {
+      const deleted = await zernioService.deleteInbox(
+        request.query.client_id,
+        request.params.id,
+        request.log,
+      );
+      if (!deleted) return reply.status(404).send({ error: 'Not found' });
+      return reply.send({ ok: true });
+    },
+  );
+}

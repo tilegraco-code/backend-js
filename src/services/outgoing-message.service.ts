@@ -4,6 +4,26 @@ import { supabase } from '../lib/supabase';
 import { evolutionApiService } from './evolution-api.service';
 import { unipileApiService } from './unipile-api.service';
 import { mercadolibreService, prepareText } from './mercadolibre.service';
+import { zernioApiService } from './zernio-api.service';
+import { conversationIdFrom } from './zernio-webhook.service';
+
+// WhatsApp oficial: fuera de las 24 h desde el último mensaje del contacto, Meta
+// solo acepta templates aprobados. El texto libre lo rechazaría igual; cortarlo acá
+// da un error entendible en vez de un 502.
+const WHATSAPP_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+async function whatsappWindowOpen(chatId: string): Promise<boolean> {
+  const { data } = await supabase
+    .from('unipile_messages')
+    .select('created_at')
+    .eq('chat_id', chatId)
+    .eq('direction', 'incoming')
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (!data?.created_at) return false;
+  return Date.now() - new Date(data.created_at as string).getTime() < WHATSAPP_WINDOW_MS;
+}
 
 type SendResult =
   | { ok: true; message_id: string }
@@ -20,7 +40,7 @@ const WEB_PROVIDERS = new Set(['WEB', 'TEST']);
 
 /**
  * Resuelve el provider del chat y envía un saliente por el protocolo correcto
- * (WEB / Unipile / Evolution / MercadoLibre). Persiste el mensaje de forma idempotente y
+ * (WEB / Unipile / Evolution / MercadoLibre / Zernio). Persiste el mensaje de forma idempotente y
  * actualiza el preview del chat. Devuelve el message_id definitivo, que el
  * front usa para reconciliar el optimista y deduplicar el INSERT de Realtime.
  */
@@ -122,6 +142,27 @@ async function sendOutgoing(
             'mercadolibre: mensaje MODERADO por ML — el comprador no lo recibió',
           );
         }
+      } else if (inbox.source === 'zernio') {
+        if (inbox.account_status && inbox.account_status !== 'connected') {
+          return { ok: false, status: 422, error: 'Inbox no conectado' };
+        }
+        const conversationId = conversationIdFrom(chatId);
+        if (!conversationId || !chat.account_id) {
+          return { ok: false, status: 422, error: 'Chat de Zernio incompleto' };
+        }
+        if (provider === 'WHATSAPP' && !(await whatsappWindowOpen(chatId))) {
+          return {
+            ok: false,
+            status: 422,
+            error: 'Pasaron más de 24 h desde el último mensaje del contacto: WhatsApp solo permite enviar un template aprobado',
+          };
+        }
+        const resp = await zernioApiService.sendMessage({
+          conversationId,
+          accountId: chat.account_id as string,
+          text,
+        });
+        messageId = resp.messageId ?? randomUUID();
       } else {
         const resp = await unipileApiService.sendMessage(chatId, text);
         messageId = resp.id ?? resp.message_id ?? randomUUID();

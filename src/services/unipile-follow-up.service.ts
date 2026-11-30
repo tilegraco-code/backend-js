@@ -57,6 +57,9 @@ export const unipileFollowUpService = {
       .not('last_message_at', 'is', null)
       .not('workflow_id', 'is', null)
       .eq('workflow.follow_up_enabled', true)
+      // Zernio (WhatsApp Oficial): el seguimiento sale a las +24 h de inactividad,
+      // justo cuando Meta ya solo acepta templates. Queda afuera hasta que existan.
+      .not('chat_id', 'like', 'zn:%')
       .order('last_message_at', { ascending: false });
 
     if (error) {

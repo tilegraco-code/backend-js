@@ -22,6 +22,7 @@ import { chatDocumentsRoutes } from './chat-documents.route';
 import { casesRoutes } from './cases.route';
 import { caseConfigRoutes } from './case-config.route';
 import { metaCapiRoute } from './meta-capi.route';
+import { zernioOauthRoutes, zernioRoutes } from './zernio-oauth.route';
 import { internalTokenAuth } from '../middlewares/auth.middleware';
 
 export async function registerRoutes(app: FastifyInstance): Promise<void> {
@@ -54,6 +55,9 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
   // tienda, server-to-server). La seguridad la da el state firmado que viaja como user_id.
   await app.register(woocommerceOauthRoutes, { prefix: '/api/woocommerce' });
 
+  // Alta de WhatsApp Oficial (Zernio): público, misma lógica que MercadoLibre.
+  await app.register(zernioOauthRoutes, { prefix: '/api/zernio' });
+
   // Tracking de Meta CAPI. `/track` es público (lo pega el navegador); `/server-event`
   // trae su propio internalTokenAuth por-ruta, por eso el plugin va fuera del scope /api.
   await app.register(metaCapiRoute, { prefix: '/api/tracking' });
@@ -77,6 +81,7 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
       await api.register(chatDocumentsRoutes, { prefix: '/chats' });
       await api.register(casesRoutes, { prefix: '/cases' });
       await api.register(caseConfigRoutes, { prefix: '/agents' });
+      await api.register(zernioRoutes, { prefix: '/zernio' });
     },
     { prefix: '/api' },
   );

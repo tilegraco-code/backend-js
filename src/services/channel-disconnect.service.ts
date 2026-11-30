@@ -3,6 +3,7 @@ import { supabase } from '../lib/supabase';
 import { unipileApiService } from './unipile-api.service';
 import { evolutionApiService } from './evolution-api.service';
 import { mercadolibreService } from './mercadolibre.service';
+import { zernioApiService } from './zernio-api.service';
 
 type InboxRow = {
   id: number;
@@ -84,6 +85,12 @@ export async function disconnectClientChannels(
         // servicio. Al reactivar, el cliente vuelve a autorizar la app.
         if (inbox.account_id) {
           await mercadolibreService.deleteConnection(Number(inbox.account_id));
+        }
+      } else if (inbox.source === 'zernio') {
+        // Se borra la cuenta en Zernio (deja de cobrarse). En coexistencia el número
+        // sigue andando en la app del cliente; al reactivar, repite el alta.
+        if (inbox.account_id) {
+          await zernioApiService.deleteAccount(inbox.account_id);
         }
       } else if (inbox.provider === 'WEB') {
         // El snippet web no tiene cuenta en ningún proveedor: su `account_id` es
