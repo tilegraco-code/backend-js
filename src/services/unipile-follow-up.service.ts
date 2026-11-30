@@ -47,24 +47,21 @@ export const unipileFollowUpService = {
     const cutoff = getInactivityCutoff();
 
     // Zernio (WhatsApp Oficial): el seguimiento sale a las +24 h de inactividad, justo
-    // cuando Meta ya solo acepta templates. Solo entran los chats de canales que
+    // cuando Meta ya solo acepta templates. Solo entran los chats de Buddies que
     // eligieron un template de seguimiento.
-    const { data: zernioInboxes, error: znError } = await supabase
-      .from('unipile_inboxes')
-      .select('account_id')
-      .eq('source', 'zernio')
-      .not('followup_template', 'is', null)
-      .not('suspended', 'is', true);
+    const { data: znWorkflows, error: znError } = await supabase
+      .from('workflow')
+      .select('id')
+      .eq('follow_up_enabled', true)
+      .not('follow_up_template', 'is', null);
     if (znError) {
-      log.error({ err: znError }, 'listCandidates: error leyendo canales de Zernio');
+      log.error({ err: znError }, 'listCandidates: error leyendo Buddies con template de seguimiento');
       throw znError;
     }
-    const znAccounts = (zernioInboxes ?? [])
-      .map((i) => i.account_id as string | null)
-      .filter((a): a is string => !!a && /^[A-Za-z0-9_-]+$/.test(a));
+    const znWorkflowIds = (znWorkflows ?? []).map((w) => Number(w.id)).filter(Number.isInteger);
 
-    const zernioFilter = znAccounts.length
-      ? `chat_id.not.like.zn:*,account_id.in.(${znAccounts.join(',')})`
+    const zernioFilter = znWorkflowIds.length
+      ? `chat_id.not.like.zn:*,workflow_id.in.(${znWorkflowIds.join(',')})`
       : 'chat_id.not.like.zn:*';
 
     const { data, error } = await supabase

@@ -24,12 +24,12 @@ export class TemplateError extends Error {
 
 export type FollowupTemplate = { name: string; language: string };
 
-type ZernioInbox = { id: number; account_id: string; followup_template: FollowupTemplate | null };
+type ZernioInbox = { id: number; account_id: string };
 
 async function inboxFor(clientId: number, inboxId: number): Promise<ZernioInbox> {
   const { data, error } = await supabase
     .from('unipile_inboxes')
-    .select('id, account_id, source, provider, followup_template')
+    .select('id, account_id, source, provider')
     .eq('id', inboxId)
     .eq('client_id', clientId)
     .maybeSingle();
@@ -52,7 +52,7 @@ async function inboxForChat(clientId: number, chatId: string) {
   }
   const { data: inbox } = await supabase
     .from('unipile_inboxes')
-    .select('id, account_id, followup_template, suspended, account_status')
+    .select('id, account_id, suspended, account_status')
     .eq('client_id', clientId)
     .eq('account_id', chat.account_id)
     .eq('source', 'zernio')
@@ -60,6 +60,33 @@ async function inboxForChat(clientId: number, chatId: string) {
   if (!inbox) throw new TemplateError('Canal no encontrado', 404);
   if (inbox.suspended === true) throw new TemplateError('Canal desconectado: activá un plan para reactivarlo', 402);
   return { chat, inbox };
+}
+
+/** El Buddy (del cliente) y las cuentas de Zernio de los WhatsApp Oficial que atiende. */
+async function workflowZernioAccounts(clientId: number, workflowId: number) {
+  const { data: workflow } = await supabase
+    .from('workflow')
+    .select('id, follow_up_template')
+    .eq('id', workflowId)
+    .eq('client_id', clientId)
+    .maybeSingle();
+  if (!workflow) throw new TemplateError('Buddy no encontrado', 404);
+
+  const { data: inboxes, error } = await supabase
+    .from('unipile_inboxes')
+    .select('account_id')
+    .eq('client_id', clientId)
+    .eq('workflow_id', workflowId)
+    .eq('source', 'zernio')
+    .eq('provider', 'WHATSAPP')
+    .not('suspended', 'is', true);
+  if (error) throw error;
+
+  const accounts = (inboxes ?? []).map((i) => i.account_id as string | null).filter((a): a is string => !!a);
+  return {
+    workflow: workflow as { id: number; follow_up_template: FollowupTemplate | null },
+    accounts,
+  };
 }
 
 /** Error de Zernio/Meta → mensaje para el usuario. */
@@ -134,7 +161,7 @@ export const zernioTemplatesService = {
     );
 
     templates.sort((a, b) => a.name.localeCompare(b.name) || a.language.localeCompare(b.language));
-    return { templates, followup_template: inbox.followup_template };
+    return { templates };
   },
 
   async create(clientId: number, inboxId: number, input: TemplateInput, log: FastifyBaseLogger) {
@@ -160,26 +187,62 @@ export const zernioTemplatesService = {
   async remove(clientId: number, inboxId: number, name: string, language: string, log: FastifyBaseLogger) {
     const inbox = await inboxFor(clientId, inboxId);
     await withZernio(() => zernioApiService.deleteTemplate(inbox.account_id, name, language), log, 'borrar');
-    // Si era el del seguimiento, el seguimiento queda apagado.
-    const f = inbox.followup_template;
-    if (f && f.name === name && f.language === language) {
-      await supabase.from('unipile_inboxes').update({ followup_template: null }).eq('id', inbox.id);
+
+    // El Buddy que atiende este canal y lo usaba para el seguimiento se queda sin él:
+    // mejor sin seguimiento que fallando en cada corrida del cron.
+    const { data: row } = await supabase.from('unipile_inboxes').select('workflow_id').eq('id', inbox.id).maybeSingle();
+    if (row?.workflow_id) {
+      await supabase
+        .from('workflow')
+        .update({ follow_up_template: null })
+        .eq('id', row.workflow_id)
+        .eq('client_id', clientId)
+        .contains('follow_up_template', { name, language });
     }
   },
 
-  /** Elige (o quita, con null) el template del seguimiento automático del canal. */
-  async setFollowup(clientId: number, inboxId: number, tpl: FollowupTemplate | null, log: FastifyBaseLogger) {
-    const inbox = await inboxFor(clientId, inboxId);
+  /**
+   * Opciones de template de seguimiento para un Buddy: los aprobados con 0 o 1
+   * variable que existen en TODOS los WhatsApp Oficial que atiende (el cron manda
+   * el mismo template por cualquiera de ellos).
+   */
+  async followupOptions(clientId: number, workflowId: number, log: FastifyBaseLogger) {
+    const { workflow, accounts } = await workflowZernioAccounts(clientId, workflowId);
+    if (accounts.length === 0) {
+      return { template: workflow.follow_up_template, inboxes: 0, options: [] as TemplateSummary[] };
+    }
+
+    const lists = await Promise.all(
+      accounts.map((a) => withZernio(() => zernioApiService.listTemplates(a), log, 'listar')),
+    );
+    const usable = lists.map((l) =>
+      l.map(summarizeTemplate).filter((t) => t.status === 'APPROVED' && t.variables <= 1),
+    );
+    const key = (t: { name: string; language: string }) => `${t.name}::${t.language}`;
+    const options = usable[0].filter((t) => usable.every((l) => l.some((x) => key(x) === key(t))));
+    options.sort((a, b) => a.name.localeCompare(b.name));
+    return { template: workflow.follow_up_template, inboxes: accounts.length, options };
+  },
+
+  /** Elige (o quita, con null) el template del seguimiento de un Buddy. */
+  async setFollowup(clientId: number, workflowId: number, tpl: FollowupTemplate | null, log: FastifyBaseLogger) {
+    const { accounts } = await workflowZernioAccounts(clientId, workflowId);
     if (tpl) {
-      const summary = await approvedTemplate(inbox.account_id, tpl.name, tpl.language, log);
-      if (summary.variables > 1) {
-        throw new TemplateError('Para el seguimiento, el template puede tener como mucho una variable ({{1}} = nombre del contacto)', 400);
+      if (accounts.length === 0) {
+        throw new TemplateError('Este Buddy no atiende ningún WhatsApp Oficial', 400);
+      }
+      for (const account of accounts) {
+        const summary = await approvedTemplate(account, tpl.name, tpl.language, log);
+        if (summary.variables > 1) {
+          throw new TemplateError('Para el seguimiento, el template puede tener como mucho una variable ({{1}} = nombre del contacto)', 400);
+        }
       }
     }
     const { error } = await supabase
-      .from('unipile_inboxes')
-      .update({ followup_template: tpl, updated_at: new Date().toISOString() })
-      .eq('id', inbox.id);
+      .from('workflow')
+      .update({ follow_up_template: tpl })
+      .eq('id', workflowId)
+      .eq('client_id', clientId);
     if (error) throw error;
   },
 
@@ -225,21 +288,26 @@ export const zernioTemplatesService = {
   },
 
   /**
-   * Seguimiento automático de un chat de Zernio con el template del canal. Devuelve
-   * false si el canal no tiene template (el chat no debería haber sido candidato).
+   * Seguimiento automático de un chat de Zernio con el template del Buddy. Devuelve
+   * false si el Buddy no tiene template (el chat no debería haber sido candidato).
    */
   async sendFollowup(
-    candidate: { id: number; chat_id: string; client_id: number; account_id: string; contact_name: string | null },
+    candidate: {
+      id: number;
+      chat_id: string;
+      client_id: number;
+      account_id: string;
+      workflow_id: number;
+      contact_name: string | null;
+    },
     log: FastifyBaseLogger,
   ): Promise<boolean> {
-    const { data: inbox } = await supabase
-      .from('unipile_inboxes')
-      .select('followup_template')
-      .eq('client_id', candidate.client_id)
-      .eq('account_id', candidate.account_id)
-      .eq('source', 'zernio')
+    const { data: wf } = await supabase
+      .from('workflow')
+      .select('follow_up_template')
+      .eq('id', candidate.workflow_id)
       .maybeSingle();
-    const tpl = inbox?.followup_template as FollowupTemplate | null | undefined;
+    const tpl = wf?.follow_up_template as FollowupTemplate | null | undefined;
     if (!tpl) return false;
 
     const summary = await approvedTemplate(candidate.account_id, tpl.name, tpl.language, log);

@@ -175,13 +175,30 @@ export async function zernioRoutes(app: FastifyInstance): Promise<void> {
     },
   );
 
-  r.put(
-    '/inboxes/:id/followup-template',
+  // ---------- Template de seguimiento del Buddy ----------
+
+  const workflowParams = z.object({ id: z.coerce.number().int().positive() });
+
+  r.get(
+    '/workflows/:id/followup-template',
     {
       schema: {
         tags: ['zernio'],
-        summary: 'Elige (o quita) el template del seguimiento automático',
-        params: inboxParams,
+        summary: 'Template de seguimiento del Buddy y opciones (aprobados en todos sus WhatsApp Oficial)',
+        params: workflowParams,
+        querystring: clientQuery,
+      },
+    },
+    async (request) => zernioTemplatesService.followupOptions(request.query.client_id, request.params.id, request.log),
+  );
+
+  r.put(
+    '/workflows/:id/followup-template',
+    {
+      schema: {
+        tags: ['zernio'],
+        summary: 'Elige (o quita) el template de seguimiento del Buddy',
+        params: workflowParams,
         querystring: clientQuery,
         body: z.object({ template: templateRef.nullable() }),
       },
