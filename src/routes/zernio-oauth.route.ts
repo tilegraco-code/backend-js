@@ -102,6 +102,22 @@ export async function zernioOauthRoutes(app: FastifyInstance): Promise<void> {
 export async function zernioRoutes(app: FastifyInstance): Promise<void> {
   const r = app.withTypeProvider<ZodTypeProvider>();
 
+  // GET /api/zernio/inboxes/health?client_id= → estado según Meta de cada WhatsApp Oficial.
+  r.get(
+    '/inboxes/health',
+    {
+      schema: {
+        tags: ['zernio'],
+        summary: 'Estado de los canales de Zernio según Meta (bloqueo de envío, calidad, límite)',
+        querystring: z.object({ client_id: z.coerce.number().int().positive() }),
+      },
+    },
+    async (request, reply) => {
+      const health = await zernioService.inboxHealth(request.query.client_id, request.log);
+      return reply.send({ health });
+    },
+  );
+
   // DELETE /api/zernio/inboxes/:id?client_id= → borra la cuenta en Zernio y la fila.
   r.delete(
     '/inboxes/:id',

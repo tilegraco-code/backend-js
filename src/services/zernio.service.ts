@@ -24,6 +24,24 @@ export function providerFromPlatform(platform: string | null | undefined): strin
   }
 }
 
+export type ZernioInboxHealth =
+  | { inbox_id: number; ok: false }
+  | {
+      inbox_id: number;
+      ok: true;
+      /** true = Meta no deja iniciar conversaciones (típicamente, sin medio de pago). */
+      send_blocked: boolean;
+      block_reasons: string[];
+      block_solution: string | null;
+      /** GREEN | YELLOW | RED | UNKNOWN */
+      quality_rating: string | null;
+      /** TIER_250 | TIER_1K | TIER_10K | TIER_100K | TIER_UNLIMITED */
+      messaging_tier: string | null;
+      is_coexistence: boolean | null;
+      waba_id: string | null;
+      checked_at: string | null;
+    };
+
 export class ZernioConnectError extends Error {
   constructor(readonly code: string) {
     super(code);
@@ -141,6 +159,46 @@ export const zernioService = {
         );
       })().catch((err) => log.error({ err, clientId }, 'inbox_connected CAPI falló'));
     }
+  },
+
+  /**
+   * Estado de cada WhatsApp Oficial del cliente según Meta: si puede iniciar
+   * conversaciones (medio de pago de la WABA), calidad del número y límite diario.
+   * Se consulta en vivo: Zernio lo refresca solo y así no hay que guardarlo.
+   */
+  async inboxHealth(clientId: number, log: FastifyBaseLogger): Promise<ZernioInboxHealth[]> {
+    const { data, error } = await supabase
+      .from('unipile_inboxes')
+      .select('id, account_id')
+      .eq('client_id', clientId)
+      .eq('source', 'zernio')
+      .not('suspended', 'is', true);
+    if (error) throw error;
+
+    const rows = (data ?? []).filter((r) => r.account_id);
+    return Promise.all(
+      rows.map(async (r): Promise<ZernioInboxHealth> => {
+        try {
+          const account = await zernioApiService.getAccount(r.account_id as string);
+          const m = account.metadata ?? {};
+          return {
+            inbox_id: r.id,
+            ok: true,
+            send_blocked: m.metaSendBlocked === true,
+            block_reasons: m.metaSendBlockReasons ?? [],
+            block_solution: m.metaSendBlockSolution ?? null,
+            quality_rating: m.qualityRating ?? null,
+            messaging_tier: m.messagingLimitTier ?? null,
+            is_coexistence: m.isCoexistence ?? null,
+            waba_id: m.wabaId ?? null,
+            checked_at: m.metaSendBlockCheckedAt ?? null,
+          };
+        } catch (err) {
+          log.warn({ err, inboxId: r.id }, 'zernio: no se pudo leer el estado de la cuenta');
+          return { inbox_id: r.id, ok: false };
+        }
+      }),
+    );
   },
 
   /** Borra un inbox de Zernio a pedido del dashboard: cuenta en Zernio + fila. */

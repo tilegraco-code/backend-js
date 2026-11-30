@@ -64,6 +64,17 @@ export type ZernioAccount = {
   displayName?: string | null;
   isActive?: boolean;
   phoneNumber?: string | null;
+  /** Solo WhatsApp. Verificado contra una cuenta real (2026-11-30). */
+  metadata?: {
+    wabaId?: string | null;
+    isCoexistence?: boolean | null;
+    qualityRating?: string | null;
+    messagingLimitTier?: string | null;
+    metaSendBlocked?: boolean | null;
+    metaSendBlockReasons?: string[] | null;
+    metaSendBlockSolution?: string | null;
+    metaSendBlockCheckedAt?: string | null;
+  } | null;
 };
 
 /** El profileId de una cuenta puede venir como string o poblado como objeto. */
