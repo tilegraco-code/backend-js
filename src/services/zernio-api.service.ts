@@ -77,6 +77,26 @@ export type ZernioAccount = {
   } | null;
 };
 
+export type ZernioTemplateComponent = {
+  /** El listado lo devuelve en mayúsculas (BODY); al crear se manda en minúsculas. */
+  type?: string;
+  format?: string;
+  text?: string;
+  buttons?: unknown[];
+  [key: string]: unknown;
+};
+
+export type ZernioTemplate = {
+  id?: string;
+  name: string;
+  /** PENDING | APPROVED | REJECTED | IN_APPEAL | PAUSED | DISABLED | PENDING_DELETION */
+  status?: string;
+  category?: string;
+  language: string;
+  components?: ZernioTemplateComponent[];
+  rejected_reason?: string | null;
+};
+
 /** El profileId de una cuenta puede venir como string o poblado como objeto. */
 export function accountProfileId(account: ZernioAccount): string | null {
   const p = account.profileId;
@@ -144,6 +164,71 @@ export const zernioApiService = {
       `/inbox/conversations/${encodeURIComponent(input.conversationId)}/messages`,
       {
         body: { accountId: input.accountId, message: input.text },
+        headers: { 'Idempotency-Key': input.idempotencyKey ?? randomUUID() },
+      },
+    );
+    return res.data ?? {};
+  },
+
+  // ---------- Templates de WhatsApp (viven en la WABA del cliente, en Meta) ----------
+
+  async listTemplates(accountId: string): Promise<ZernioTemplate[]> {
+    const res = await request<{ templates?: ZernioTemplate[] }>('GET', '/whatsapp/templates', {
+      query: { accountId },
+    });
+    return res.templates ?? [];
+  },
+
+  /** Trae uno (incluye rejected_reason cuando Meta lo rechazó). */
+  async getTemplate(accountId: string, name: string, language: string): Promise<ZernioTemplate> {
+    const res = await request<{ template: ZernioTemplate }>(
+      'GET',
+      `/whatsapp/templates/${encodeURIComponent(name)}`,
+      { query: { accountId, language } },
+    );
+    return res.template;
+  },
+
+  async createTemplate(input: {
+    accountId: string;
+    name: string;
+    category: 'MARKETING' | 'UTILITY';
+    language: string;
+    components: Record<string, unknown>[];
+  }): Promise<ZernioTemplate> {
+    const res = await request<{ template: ZernioTemplate }>('POST', '/whatsapp/templates', {
+      body: { ...input, parameter_format: 'POSITIONAL' },
+    });
+    return res.template;
+  },
+
+  /** Borra una variante (nombre + idioma). Meta no deja reusar el nombre por 30 días. */
+  async deleteTemplate(accountId: string, name: string, language: string): Promise<void> {
+    await request('DELETE', `/whatsapp/templates/${encodeURIComponent(name)}`, {
+      query: { accountId, language },
+    });
+  },
+
+  /** Template dentro de una conversación existente (fuera de la ventana de 24 h). */
+  async sendTemplate(input: {
+    conversationId: string;
+    accountId: string;
+    name: string;
+    language: string;
+    bodyParams: string[];
+    idempotencyKey?: string;
+  }): Promise<{ messageId?: string }> {
+    const components = input.bodyParams.length
+      ? [{ type: 'body', parameters: input.bodyParams.map((text) => ({ type: 'text', text })) }]
+      : [];
+    const res = await request<{ data?: { messageId?: string } }>(
+      'POST',
+      `/inbox/conversations/${encodeURIComponent(input.conversationId)}/messages`,
+      {
+        body: {
+          accountId: input.accountId,
+          template: { elements: [{ name: input.name, language: input.language, components }] },
+        },
         headers: { 'Idempotency-Key': input.idempotencyKey ?? randomUUID() },
       },
     );

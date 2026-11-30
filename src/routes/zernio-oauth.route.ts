@@ -4,6 +4,8 @@ import { z } from 'zod';
 import { signState, verifyStateData } from '../lib/oauth-state';
 import { zernioApiService } from '../services/zernio-api.service';
 import { ZernioConnectError, zernioService } from '../services/zernio.service';
+import { TemplateError, zernioTemplatesService } from '../services/zernio-templates.service';
+import { TEMPLATE_CATEGORIES, TEMPLATE_LANGUAGES } from '../services/zernio-templates.shape';
 
 // El alta pasa por el Embedded Signup de Meta y en coexistencia el cliente tiene que
 // escanear un QR desde la app: lleva más que los 10 min por defecto del state.
@@ -101,6 +103,145 @@ export async function zernioOauthRoutes(app: FastifyInstance): Promise<void> {
 // Rutas internas (x-internal-token / Bearer INTERNAL_API_KEY), para el dashboard.
 export async function zernioRoutes(app: FastifyInstance): Promise<void> {
   const r = app.withTypeProvider<ZodTypeProvider>();
+
+  // TemplateError → su status y mensaje (ya en castellano). El resto sigue al handler global.
+  app.setErrorHandler((err, request, reply) => {
+    if (err instanceof TemplateError) return reply.status(err.status).send({ error: err.message });
+    request.log.error({ err }, 'zernio: error no manejado');
+    return reply.status(err.statusCode ?? 500).send({ error: err.statusCode ? err.message : 'Error interno' });
+  });
+
+  const clientQuery = z.object({ client_id: z.coerce.number().int().positive() });
+  const inboxParams = z.object({ id: z.coerce.number().int().positive() });
+  const templateRef = z.object({ name: z.string().min(1), language: z.string().min(1) });
+
+  // ---------- Templates por canal ----------
+
+  r.get(
+    '/inboxes/:id/templates',
+    { schema: { tags: ['zernio'], summary: 'Templates de WhatsApp del canal', params: inboxParams, querystring: clientQuery } },
+    async (request) => zernioTemplatesService.list(request.query.client_id, request.params.id, request.log),
+  );
+
+  r.post(
+    '/inboxes/:id/templates',
+    {
+      schema: {
+        tags: ['zernio'],
+        summary: 'Crea un template (queda PENDING hasta que Meta lo revise)',
+        params: inboxParams,
+        querystring: clientQuery,
+        body: z.object({
+          name: z.string().min(1).max(512),
+          category: z.enum(TEMPLATE_CATEGORIES),
+          language: z.enum(TEMPLATE_LANGUAGES),
+          header: z.string().max(60).nullish(),
+          body: z.string().min(1).max(1024),
+          footer: z.string().max(60).nullish(),
+          examples: z.array(z.string().max(200)).max(20).optional(),
+        }),
+      },
+    },
+    async (request) => {
+      const template = await zernioTemplatesService.create(
+        request.query.client_id,
+        request.params.id,
+        request.body,
+        request.log,
+      );
+      return { template };
+    },
+  );
+
+  r.delete(
+    '/inboxes/:id/templates/:name',
+    {
+      schema: {
+        tags: ['zernio'],
+        summary: 'Borra una variante (nombre + idioma) de un template',
+        params: inboxParams.extend({ name: z.string().min(1) }),
+        querystring: clientQuery.extend({ language: z.string().min(1) }),
+      },
+    },
+    async (request) => {
+      await zernioTemplatesService.remove(
+        request.query.client_id,
+        request.params.id,
+        request.params.name,
+        request.query.language,
+        request.log,
+      );
+      return { ok: true };
+    },
+  );
+
+  r.put(
+    '/inboxes/:id/followup-template',
+    {
+      schema: {
+        tags: ['zernio'],
+        summary: 'Elige (o quita) el template del seguimiento automático',
+        params: inboxParams,
+        querystring: clientQuery,
+        body: z.object({ template: templateRef.nullable() }),
+      },
+    },
+    async (request) => {
+      await zernioTemplatesService.setFollowup(
+        request.query.client_id,
+        request.params.id,
+        request.body.template,
+        request.log,
+      );
+      return { ok: true };
+    },
+  );
+
+  // ---------- Templates desde la bandeja ----------
+
+  r.get(
+    '/chats/templates',
+    {
+      schema: {
+        tags: ['zernio'],
+        summary: 'Templates aprobados que se pueden mandar en un chat',
+        querystring: clientQuery.extend({ chat_id: z.string().min(1) }),
+      },
+    },
+    async (request) => ({
+      templates: await zernioTemplatesService.approvedForChat(
+        request.query.client_id,
+        request.query.chat_id,
+        request.log,
+      ),
+    }),
+  );
+
+  r.post(
+    '/chats/send-template',
+    {
+      schema: {
+        tags: ['zernio'],
+        summary: 'Envía un template en un chat (fuera de la ventana de 24 h)',
+        querystring: clientQuery,
+        body: templateRef.extend({
+          chat_id: z.string().min(1),
+          params: z.array(z.string().max(1000)).max(20).default([]),
+        }),
+      },
+    },
+    async (request) =>
+      zernioTemplatesService.sendToChat(
+        request.query.client_id,
+        {
+          chatId: request.body.chat_id,
+          name: request.body.name,
+          language: request.body.language,
+          params: request.body.params,
+        },
+        request.log,
+      ),
+  );
 
   // GET /api/zernio/inboxes/health?client_id= → estado según Meta de cada WhatsApp Oficial.
   r.get(

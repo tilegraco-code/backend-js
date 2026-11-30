@@ -141,3 +141,20 @@ patrón que Evolution/MercadoLibre. **agente-tilegra no se toca.**
 - Templates (alta, aprobación, envío) para follow-ups y campañas.
 - Instagram / Messenger oficiales vía Zernio y migración de clientes desde Unipile.
 - Comentarios y reseñas de Google como entrada del agente.
+
+## Templates de WhatsApp (2026-11-30)
+
+- Viven en la WABA del cliente en Meta y se listan en vivo vía Zernio: no hay tabla propia.
+  Lo único guardado es `unipile_inboxes.followup_template` ({name, language}).
+- Backend (`zernio-templates.service.ts`, `zernio-templates.shape.ts`), rutas internas bajo
+  `/api/zernio`: listar / crear / borrar templates por canal, elegir el del seguimiento,
+  listar aprobados de un chat y enviar un template en un chat (queda guardado con las
+  variables completadas).
+- Crear: header de texto opcional, cuerpo con variables posicionales `{{1}}…` y ejemplos
+  (Meta los exige), footer opcional. Categorías UTILITY / MARKETING.
+- Seguimiento: el cron incluye chats `zn:` solo de canales con `followup_template`; manda el
+  template con `{{1}}` = primer nombre del contacto. Idempotency-Key por chat y día.
+- Dashboard: `/dashboard/connect/whatsapp/[inboxId]` (engranaje en la tarjeta de WhatsApp) y,
+  en la bandeja, el selector de templates reemplaza al cuadro de texto fuera de las 24 h.
+- Sin probar contra Meta todavía: el formato de `components` al crear sigue las docs de
+  Zernio (tipos en minúsculas). El primer template real lo confirma.

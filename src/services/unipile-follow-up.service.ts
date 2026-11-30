@@ -2,6 +2,7 @@ import { FastifyBaseLogger } from 'fastify';
 import { supabase } from '../lib/supabase';
 import { openaiService, FollowUpMessage } from './openai.service';
 import { unipileApiService } from './unipile-api.service';
+import { zernioTemplatesService } from './zernio-templates.service';
 
 export type FollowUpCandidate = {
   id: number;
@@ -45,6 +46,27 @@ export const unipileFollowUpService = {
   async listCandidates(log: FastifyBaseLogger): Promise<FollowUpCandidate[]> {
     const cutoff = getInactivityCutoff();
 
+    // Zernio (WhatsApp Oficial): el seguimiento sale a las +24 h de inactividad, justo
+    // cuando Meta ya solo acepta templates. Solo entran los chats de canales que
+    // eligieron un template de seguimiento.
+    const { data: zernioInboxes, error: znError } = await supabase
+      .from('unipile_inboxes')
+      .select('account_id')
+      .eq('source', 'zernio')
+      .not('followup_template', 'is', null)
+      .not('suspended', 'is', true);
+    if (znError) {
+      log.error({ err: znError }, 'listCandidates: error leyendo canales de Zernio');
+      throw znError;
+    }
+    const znAccounts = (zernioInboxes ?? [])
+      .map((i) => i.account_id as string | null)
+      .filter((a): a is string => !!a && /^[A-Za-z0-9_-]+$/.test(a));
+
+    const zernioFilter = znAccounts.length
+      ? `chat_id.not.like.zn:*,account_id.in.(${znAccounts.join(',')})`
+      : 'chat_id.not.like.zn:*';
+
     const { data, error } = await supabase
       .from('unipile_chats')
       .select(
@@ -57,9 +79,7 @@ export const unipileFollowUpService = {
       .not('last_message_at', 'is', null)
       .not('workflow_id', 'is', null)
       .eq('workflow.follow_up_enabled', true)
-      // Zernio (WhatsApp Oficial): el seguimiento sale a las +24 h de inactividad,
-      // justo cuando Meta ya solo acepta templates. Queda afuera hasta que existan.
-      .not('chat_id', 'like', 'zn:%')
+      .or(zernioFilter)
       .order('last_message_at', { ascending: false });
 
     if (error) {
@@ -103,6 +123,17 @@ export const unipileFollowUpService = {
 
   async runForChat(candidate: FollowUpCandidate, log: FastifyBaseLogger): Promise<void> {
     const chatLog = log.child({ chat_id: candidate.chat_id, client_id: candidate.client_id });
+
+    // WhatsApp Oficial: template elegido por el canal en vez de texto generado.
+    if (candidate.chat_id.startsWith('zn:')) {
+      if (isDryRun()) {
+        chatLog.info('DRY RUN — seguimiento por template de Zernio, no se envía');
+        return;
+      }
+      const sent = await zernioTemplatesService.sendFollowup(candidate, chatLog);
+      chatLog.info({ sent }, 'follow-up por template de Zernio');
+      return;
+    }
 
     // 1. Fetch últimos N mensajes
     const { data: messages, error: msgError } = await supabase
