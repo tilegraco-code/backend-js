@@ -4,7 +4,7 @@ import type { FastifyBaseLogger } from 'fastify';
 import { supabase } from '../lib/supabase';
 import { getOwnerEmail } from '../lib/owner-email';
 import { sendCapiEvent } from './meta-capi.service';
-import { accountProfileId, zernioApiService } from './zernio-api.service';
+import { accountProfileId, zernioApiService, type ZernioConnectPlatform } from './zernio-api.service';
 
 /** Plataforma de Zernio → `provider` de `unipile_inboxes` / `unipile_chats`. */
 export function providerFromPlatform(platform: string | null | undefined): string {
@@ -42,6 +42,20 @@ export type ZernioInboxHealth =
       checked_at: string | null;
     };
 
+/** provider de unipile_inboxes → plataforma de Zernio que se puede conectar. */
+export function platformFromProvider(provider: string | null | undefined): ZernioConnectPlatform | null {
+  switch (provider) {
+    case 'WHATSAPP':
+      return 'whatsapp';
+    case 'INSTAGRAM':
+      return 'instagram';
+    case 'MESSENGER':
+      return 'facebook';
+    default:
+      return null;
+  }
+}
+
 export class ZernioConnectError extends Error {
   constructor(readonly code: string) {
     super(code);
@@ -50,14 +64,14 @@ export class ZernioConnectError extends Error {
 
 export const zernioService = {
   /**
-   * Profile de Zernio donde conectar un WhatsApp nuevo del cliente.
+   * Profile de Zernio donde conectar una cuenta nueva del cliente.
    *
-   * Zernio admite un solo WhatsApp por profile, así que se reusa el primero del
-   * cliente que no tenga uno conectado y, si no hay, se crea otro. Que la fuente de
-   * verdad sea Zernio (y no nuestras filas) evita profiles "ocupados" por inboxes
-   * que ya se borraron.
+   * Zernio admite una sola cuenta de cada plataforma por profile (para WhatsApp lo
+   * documenta: one_whatsapp_per_profile), así que se reusa el primero del cliente que
+   * no tenga una de esa plataforma y, si no hay, se crea otro. Que la fuente de verdad
+   * sea Zernio (y no nuestras filas) evita profiles "ocupados" por inboxes borrados.
    */
-  async profileForNewWhatsapp(clientId: number): Promise<string> {
+  async profileForNewAccount(clientId: number, platform: ZernioConnectPlatform): Promise<string> {
     const { data: rows, error } = await supabase
       .from('zernio_profiles')
       .select('profile_id')
@@ -66,7 +80,7 @@ export const zernioService = {
     if (error) throw error;
 
     for (const row of rows ?? []) {
-      const accounts = await zernioApiService.listAccounts(row.profile_id, 'whatsapp');
+      const accounts = await zernioApiService.listAccounts(row.profile_id, platform);
       if (accounts.length === 0) return row.profile_id;
     }
 
@@ -84,6 +98,40 @@ export const zernioService = {
     if (insertError) throw insertError;
 
     return profile._id;
+  },
+
+  /**
+   * Datos para reconectar un canal caído en el lugar (mismo accountId e historial):
+   * el profile donde vive la cuenta y su plataforma. Null si el inbox no es de este
+   * cliente o no es de Zernio.
+   */
+  async reconnectTarget(
+    clientId: number,
+    inboxId: number,
+  ): Promise<{ profileId: string; accountId: string; platform: ZernioConnectPlatform } | null> {
+    const { data: inbox } = await supabase
+      .from('unipile_inboxes')
+      .select('account_id, source, provider')
+      .eq('id', inboxId)
+      .eq('client_id', clientId)
+      .maybeSingle();
+    if (!inbox || inbox.source !== 'zernio' || !inbox.account_id) return null;
+
+    const platform = platformFromProvider(inbox.provider);
+    if (!platform) return null;
+
+    const account = await zernioApiService.getAccount(inbox.account_id);
+    const profileId = accountProfileId(account);
+    if (!profileId) return null;
+    // El profile tiene que ser de este cliente (misma regla que en el callback).
+    const { data: owned } = await supabase
+      .from('zernio_profiles')
+      .select('profile_id')
+      .eq('profile_id', profileId)
+      .eq('client_id', clientId)
+      .maybeSingle();
+    if (!owned) return null;
+    return { profileId, accountId: inbox.account_id, platform };
   },
 
   /**
@@ -112,7 +160,7 @@ export const zernioService = {
 
     const provider = providerFromPlatform(account.platform);
     const displayName =
-      account.displayName ?? account.phoneNumber ?? account.username ?? `WhatsApp ${accountId.slice(-4)}`;
+      account.displayName ?? account.phoneNumber ?? account.username ?? `${provider} ${accountId.slice(-4)}`;
 
     const { data: existing } = await supabase
       .from('unipile_inboxes')

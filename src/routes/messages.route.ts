@@ -45,7 +45,8 @@ export async function messagesRoute(app: FastifyInstance): Promise<void> {
       const { client_id, chat_id, text } = request.body;
 
       const result = await outgoingMessageService.sendOutgoing(
-        { clientId: client_id, chatId: chat_id, text },
+        // Esta ruta la usa la bandeja del dashboard: lo escribe una persona.
+        { clientId: client_id, chatId: chat_id, text, fromHuman: true },
         request.log,
       );
 

@@ -144,7 +144,14 @@ export async function runViaAgent(
       channel,
       attachments: payload.attachments,
       responseDelaySeconds: payload.response_delay_seconds,
-      ...(activeCase ? { extraContext: { case: activeCase } } : {}),
+      ...(activeCase || payload.instructions
+        ? {
+            extraContext: {
+              ...(activeCase ? { case: activeCase } : {}),
+              ...(payload.instructions ? { instructions: payload.instructions } : {}),
+            },
+          }
+        : {}),
     },
     log,
   );

@@ -162,3 +162,29 @@ patrón que Evolution/MercadoLibre. **agente-tilegra no se toca.**
   en la bandeja, el selector de templates reemplaza al cuadro de texto fuera de las 24 h.
 - Formato de creación confirmado contra Meta (2026-11-30): `seguimiento_consulta` quedó
   PENDING con body + example.body_text.
+
+## Instagram, Messenger y comentarios (2026-11-30)
+
+Decisiones del usuario: comentarios → "las dos cosas" (privado redactado por el Buddy +
+pública corta); dueño que responde desde la app → el chat pasa a Humano; Unipile deja de
+aceptar Instagram/Messenger nuevos.
+
+- Alta: `/api/auth/zernio/connect?platform=instagram|facebook|whatsapp` (dashboard) firma la
+  plataforma en el state. Instagram por Instagram Login (no exige página de Facebook).
+  `scopes=messaging,comments`. Un profile de Zernio por cuenta de cada plataforma.
+- Reconectar: `?reconnect=<inboxId>` → `reconnectAccountId` de Zernio (mismo accountId e
+  historial). No consume cupo. Botón "Reconectar" para canales de Zernio caídos o con error.
+- DMs: mismo flujo que WhatsApp. Ventanas: Buddy 24 h; persona desde la bandeja hasta 7 días
+  con `messageTag: HUMAN_AGENT` (`fromHuman` en sendOutgoing, lo pone /api/messages/send).
+- Comentarios (`zernio-comments.service.ts`, tabla `zernio_comments`): solo top-level y de
+  otra persona. Thread del agente `zc:{commentId}` con `instructions`. Privado primero; la
+  pública (4 frases rotadas con @usuario) solo si el privado salió. El `message.sent` de la
+  respuesta privada trae el conversationId: se crea el chat `zn:{conv}` con el comentario y la
+  respuesta (`dm_chat_id`). Cuando el contacto contesta, el Buddy recibe el comentario como
+  contexto (7 días). Si el Buddy escala o no responde, el comentario queda en la bandeja como
+  chat `zc:` en Humano y la respuesta de la persona sale como privada.
+- Dueño desde la app: `message.sent` propio que no salió por la API → chat a Humano.
+- `account.restricted` → account_status `error`; `account.recovered` → `connected`.
+- Webhook de Zernio suscripto a: message.received/sent/failed, account.connected/disconnected/
+  restricted/recovered, comment.received.
+- Pendiente: TikTok (DMs solo respuesta, 10 mensajes en 48 h; comentarios), prueba real de IG/FB.

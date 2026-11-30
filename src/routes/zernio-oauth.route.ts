@@ -22,19 +22,29 @@ export async function zernioOauthRoutes(app: FastifyInstance): Promise<void> {
     return `${base}/dashboard/connect?zernio=${encodeURIComponent(status)}`;
   }
 
-  // GET /api/zernio/connect?state=… → redirige al alta de Meta.
+  // GET /api/zernio/connect?state=… → redirige al alta en la plataforma.
+  //
+  // La plataforma (y el inbox a reconectar, si aplica) viajan FIRMADOS en el state:
+  // el dashboard valida rol y cupo antes de firmar, así que no pueden venir sueltos
+  // en la query.
   r.get(
     '/connect',
     {
       schema: {
         tags: ['zernio'],
-        summary: 'Inicia el alta de WhatsApp Oficial (coexistencia) vía Zernio',
+        summary: 'Inicia el alta (o la reconexión) de un canal vía Zernio',
         querystring: z.object({ state: z.string().min(1) }),
       },
     },
     async (request, reply) => {
-      const clientId = verifyStateData(request.query.state)?.client_id;
+      const data = verifyStateData(request.query.state);
+      const clientId = data?.client_id;
       if (!clientId) return reply.redirect(dashboardUrl('error'));
+      const platform = (data.platform ?? 'whatsapp') as string;
+      if (!['whatsapp', 'instagram', 'facebook'].includes(platform)) {
+        return reply.redirect(dashboardUrl('error'));
+      }
+      const reconnectInboxId = data.reconnect_inbox_id ? Number(data.reconnect_inbox_id) : null;
 
       const publicUrl = (process.env.PUBLIC_URL ?? '').replace(/\/$/, '');
       if (!publicUrl) {
@@ -43,14 +53,31 @@ export async function zernioOauthRoutes(app: FastifyInstance): Promise<void> {
       }
 
       try {
-        const profileId = await zernioService.profileForNewWhatsapp(clientId);
+        let profileId: string;
+        let reconnectAccountId: string | undefined;
+        if (reconnectInboxId) {
+          const target = await zernioService.reconnectTarget(clientId, reconnectInboxId);
+          if (!target || target.platform !== platform) return reply.redirect(dashboardUrl('error'));
+          profileId = target.profileId;
+          reconnectAccountId = target.accountId;
+        } else {
+          profileId = await zernioService.profileForNewAccount(
+            clientId,
+            platform as 'whatsapp' | 'instagram' | 'facebook',
+          );
+        }
         // Re-firmado: el ts arranca ahora y no cuando el dashboard armó el link.
         const state = signState(clientId);
         const redirectUrl = `${publicUrl}/api/zernio/callback?state=${encodeURIComponent(state)}`;
-        const authUrl = await zernioApiService.getWhatsappConnectUrl({ profileId, redirectUrl });
+        const authUrl = await zernioApiService.getConnectUrl({
+          platform: platform as 'whatsapp' | 'instagram' | 'facebook',
+          profileId,
+          redirectUrl,
+          reconnectAccountId,
+        });
         return reply.redirect(authUrl);
       } catch (err) {
-        request.log.error({ err, clientId }, 'zernio: no se pudo iniciar el alta');
+        request.log.error({ err, clientId, platform }, 'zernio: no se pudo iniciar el alta');
         return reply.redirect(dashboardUrl('error'));
       }
     },

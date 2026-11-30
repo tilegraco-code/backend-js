@@ -6,13 +6,19 @@ import { unipileApiService } from './unipile-api.service';
 import { mercadolibreService, prepareText } from './mercadolibre.service';
 import { zernioApiService } from './zernio-api.service';
 import { conversationIdFrom } from './zernio-webhook.service';
+import { CommentReplyError, zernioCommentsService } from './zernio-comments.service';
 
 // WhatsApp oficial: fuera de las 24 h desde el último mensaje del contacto, Meta
 // solo acepta templates aprobados. El texto libre lo rechazaría igual; cortarlo acá
 // da un error entendible en vez de un 502.
 const WHATSAPP_WINDOW_MS = 24 * 60 * 60 * 1000;
+// Instagram / Messenger: 24 h para respuestas automáticas; una persona puede responder
+// hasta 7 días con la etiqueta HUMAN_AGENT.
+const META_WINDOW_MS = 24 * 60 * 60 * 1000;
+const META_HUMAN_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
-async function whatsappWindowOpen(chatId: string): Promise<boolean> {
+/** Milisegundos desde el último mensaje del contacto (Infinity si nunca escribió). */
+async function sinceLastIncoming(chatId: string): Promise<number> {
   const { data } = await supabase
     .from('unipile_messages')
     .select('created_at')
@@ -21,8 +27,8 @@ async function whatsappWindowOpen(chatId: string): Promise<boolean> {
     .order('created_at', { ascending: false })
     .limit(1)
     .maybeSingle();
-  if (!data?.created_at) return false;
-  return Date.now() - new Date(data.created_at as string).getTime() < WHATSAPP_WINDOW_MS;
+  if (!data?.created_at) return Infinity;
+  return Date.now() - new Date(data.created_at as string).getTime();
 }
 
 type SendResult =
@@ -33,6 +39,11 @@ export type SendOutgoingParams = {
   clientId: number;
   chatId: string;
   text: string;
+  /**
+   * true = lo escribió una persona desde la bandeja. En Instagram/Messenger habilita la
+   * etiqueta HUMAN_AGENT (responder hasta 7 días); un mensaje del Buddy no puede usarla.
+   */
+  fromHuman?: boolean;
 };
 
 // Providers que no tienen backend externo: solo se persiste el saliente.
@@ -45,7 +56,7 @@ const WEB_PROVIDERS = new Set(['WEB', 'TEST']);
  * front usa para reconciliar el optimista y deduplicar el INSERT de Realtime.
  */
 async function sendOutgoing(
-  { clientId, chatId, text }: SendOutgoingParams,
+  { clientId, chatId, text, fromHuman = false }: SendOutgoingParams,
   log: FastifyBaseLogger,
 ): Promise<SendResult> {
   // 1. Resolver el chat (scopeado al client).
@@ -146,23 +157,49 @@ async function sendOutgoing(
         if (inbox.account_status && inbox.account_status !== 'connected') {
           return { ok: false, status: 422, error: 'Inbox no conectado' };
         }
-        const conversationId = conversationIdFrom(chatId);
-        if (!conversationId || !chat.account_id) {
-          return { ok: false, status: 422, error: 'Chat de Zernio incompleto' };
+        // Comentario que el Buddy no contestó: la respuesta de la persona sale como
+        // respuesta privada (una sola por comentario).
+        if (chatId.startsWith('zc:')) {
+          try {
+            messageId = (await zernioCommentsService.humanPrivateReply(chatId, text, log)).messageId;
+          } catch (err) {
+            if (err instanceof CommentReplyError) return { ok: false, status: err.status, error: err.message };
+            throw err;
+          }
+        } else {
+          const conversationId = conversationIdFrom(chatId);
+          if (!conversationId || !chat.account_id) {
+            return { ok: false, status: 422, error: 'Chat de Zernio incompleto' };
+          }
+          const since = await sinceLastIncoming(chatId);
+          let humanAgent = false;
+          if (provider === 'WHATSAPP' && since >= WHATSAPP_WINDOW_MS) {
+            return {
+              ok: false,
+              status: 422,
+              error: 'Pasaron más de 24 h desde el último mensaje del contacto: WhatsApp solo permite enviar un template aprobado',
+            };
+          }
+          if ((provider === 'INSTAGRAM' || provider === 'MESSENGER') && since >= META_WINDOW_MS) {
+            if (!fromHuman || since >= META_HUMAN_WINDOW_MS) {
+              return {
+                ok: false,
+                status: 422,
+                error: fromHuman
+                  ? 'Pasaron más de 7 días desde el último mensaje del contacto: Meta no permite responderle'
+                  : 'Pasaron más de 24 h desde el último mensaje del contacto: solo puede responder una persona (hasta 7 días)',
+              };
+            }
+            humanAgent = true;
+          }
+          const resp = await zernioApiService.sendMessage({
+            conversationId,
+            accountId: chat.account_id as string,
+            text,
+            humanAgent,
+          });
+          messageId = resp.messageId ?? randomUUID();
         }
-        if (provider === 'WHATSAPP' && !(await whatsappWindowOpen(chatId))) {
-          return {
-            ok: false,
-            status: 422,
-            error: 'Pasaron más de 24 h desde el último mensaje del contacto: WhatsApp solo permite enviar un template aprobado',
-          };
-        }
-        const resp = await zernioApiService.sendMessage({
-          conversationId,
-          accountId: chat.account_id as string,
-          text,
-        });
-        messageId = resp.messageId ?? randomUUID();
       } else {
         const resp = await unipileApiService.sendMessage(chatId, text);
         messageId = resp.id ?? resp.message_id ?? randomUUID();

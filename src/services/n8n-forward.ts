@@ -12,6 +12,11 @@ export type N8nForwardPayload = {
   nombre: string;
   question: string;
   /**
+   * Contexto por turno que el runtime antepone al mensaje (`context.instructions`).
+   * Lo usa Zernio para que el Buddy sepa que un DM empezó por un comentario. n8n lo ignora.
+   */
+  instructions?: string;
+  /**
    * Adjuntos del mensaje, ya en Storage y con URL firmada (ver
    * attachment-ingest.service). Opcional: los mensajes de solo texto no lo mandan.
    *

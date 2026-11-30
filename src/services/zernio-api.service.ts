@@ -55,6 +55,8 @@ async function request<T>(
   return data as T;
 }
 
+export type ZernioConnectPlatform = 'whatsapp' | 'instagram' | 'facebook';
+
 export type ZernioProfile = { _id: string; name: string; externalId?: string | null };
 export type ZernioAccount = {
   _id: string;
@@ -138,36 +140,96 @@ export const zernioApiService = {
   },
 
   /**
-   * URL de alta de WhatsApp (Embedded Signup de Meta). `business_app` = coexistencia:
-   * el número sigue funcionando en la app WhatsApp Business del cliente.
+   * URL de alta de una cuenta. WhatsApp va con `onboarding=business_app` (coexistencia:
+   * el número sigue funcionando en la app WhatsApp Business del cliente). Instagram va
+   * por Instagram Login (no exige página de Facebook). `reconnectAccountId` refresca una
+   * cuenta existente en el lugar: mismo accountId e historial.
    */
-  async getWhatsappConnectUrl(input: { profileId: string; redirectUrl: string }): Promise<string> {
-    const res = await request<{ authUrl: string }>('GET', '/connect/whatsapp', {
-      query: {
-        profileId: input.profileId,
-        redirect_url: input.redirectUrl,
-        onboarding: 'business_app',
-      },
-    });
+  async getConnectUrl(input: {
+    platform: ZernioConnectPlatform;
+    profileId: string;
+    redirectUrl: string;
+    reconnectAccountId?: string;
+  }): Promise<string> {
+    const query: Record<string, string | undefined> = {
+      profileId: input.profileId,
+      redirect_url: input.redirectUrl,
+      reconnectAccountId: input.reconnectAccountId,
+    };
+    if (input.platform === 'whatsapp') query.onboarding = 'business_app';
+    if (input.platform === 'instagram' || input.platform === 'facebook') {
+      query.scopes = 'messaging,comments';
+    }
+    const res = await request<{ authUrl: string }>('GET', `/connect/${input.platform}`, { query });
     return res.authUrl;
   },
 
-  /** Respuesta de texto en una conversación existente. */
+  /**
+   * Respuesta de texto en una conversación existente. `humanAgent` agrega la etiqueta
+   * HUMAN_AGENT de Meta (Instagram/Messenger): permite responder hasta 7 días después
+   * del último mensaje del contacto, solo si escribe una persona.
+   */
   async sendMessage(input: {
     conversationId: string;
     accountId: string;
     text: string;
     idempotencyKey?: string;
+    humanAgent?: boolean;
   }): Promise<{ messageId?: string; conversationId?: string }> {
     const res = await request<{ data?: { messageId?: string; conversationId?: string } }>(
       'POST',
       `/inbox/conversations/${encodeURIComponent(input.conversationId)}/messages`,
       {
-        body: { accountId: input.accountId, message: input.text },
+        body: {
+          accountId: input.accountId,
+          message: input.text,
+          ...(input.humanAgent ? { messagingType: 'MESSAGE_TAG', messageTag: 'HUMAN_AGENT' } : {}),
+        },
         headers: { 'Idempotency-Key': input.idempotencyKey ?? randomUUID() },
       },
     );
     return res.data ?? {};
+  },
+
+  // ---------- Comentarios (Instagram / Facebook) ----------
+
+  /**
+   * Respuesta pública a un comentario. `postId` = id de la publicación en la plataforma
+   * (comment.platformPostId), `commentId` = comment.id del webhook.
+   */
+  async replyToComment(input: {
+    accountId: string;
+    postId: string;
+    commentId: string;
+    text: string;
+  }): Promise<{ commentId?: string }> {
+    const res = await request<{ data?: { commentId?: string } }>(
+      'POST',
+      `/inbox/comments/${encodeURIComponent(input.postId)}`,
+      {
+        body: { accountId: input.accountId, message: input.text, commentId: input.commentId },
+        headers: { 'Idempotency-Key': `cpub:${input.commentId}` },
+      },
+    );
+    return res.data ?? {};
+  },
+
+  /**
+   * Respuesta PRIVADA (DM) a quien comentó. Meta permite UNA por comentario y dentro de
+   * 7 días: un 400 con details.privateReplyConsumed no se reintenta nunca. Solo texto:
+   * con botones, a un no-seguidor de Instagram Meta la rechaza y la consume igual.
+   */
+  async privateReply(input: {
+    accountId: string;
+    postId: string;
+    commentId: string;
+    text: string;
+  }): Promise<{ messageId?: string }> {
+    return request<{ messageId?: string }>(
+      'POST',
+      `/inbox/comments/${encodeURIComponent(input.postId)}/${encodeURIComponent(input.commentId)}/private-reply`,
+      { body: { accountId: input.accountId, message: input.text } },
+    );
   },
 
   // ---------- Templates de WhatsApp (viven en la WABA del cliente, en Meta) ----------

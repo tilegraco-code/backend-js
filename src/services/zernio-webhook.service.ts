@@ -13,6 +13,7 @@ import {
 } from './attachment-ingest.service';
 import { zernioApiService } from './zernio-api.service';
 import { providerFromPlatform } from './zernio.service';
+import { zernioCommentsService } from './zernio-comments.service';
 import type { ZernioAttachment, ZernioWebhookPayload } from '../types/zernio';
 
 type ProcessResult =
@@ -210,6 +211,19 @@ export const zernioWebhookService = {
     // Zernio entrega at-least-once: un duplicado no vuelve a disparar al agente.
     const isNewMessage = !msgError;
 
+    // El dueño contestó desde la app (WhatsApp Business en coexistencia, Instagram,
+    // Messenger): el chat pasa a Humano para que el Buddy no se le cruce. Se vuelve a IA
+    // desde la bandeja. Solo con mensajes nuevos: un reintento del webhook no pisa un
+    // cambio manual posterior.
+    if (isOwn && isNewMessage) {
+      await supabase
+        .from('unipile_chats')
+        .update({ state: 'human', updated_at: new Date().toISOString() })
+        .eq('chat_id', chatId)
+        .eq('state', 'ia');
+      log.info({ chatId, source: msg.source, sentVia: msg.sentVia }, 'zernio: el dueño respondió desde la app — chat a Humano');
+    }
+
     const ingest: PendingIngest | undefined =
       isNewMessage && pending.length > 0
         ? { clientId, chatId, messageId, attachments: pending }
@@ -225,6 +239,11 @@ export const zernioWebhookService = {
         .single();
 
       if (chat?.state === 'ia' && chat.workflow_id) {
+        // DM que empezó por un comentario: el thread del agente es nuevo y no lo recuerda.
+        const instructions =
+          provider === 'INSTAGRAM' || provider === 'MESSENGER'
+            ? await zernioCommentsService.originInstructions(chatId).catch(() => null)
+            : null;
         return {
           ok: true,
           channel,
@@ -236,6 +255,7 @@ export const zernioWebhookService = {
               nombre: contactName,
               question: contentText,
               response_delay_seconds: inbox.response_delay_seconds,
+              ...(instructions ? { instructions } : {}),
             },
           },
         };
@@ -297,12 +317,19 @@ export const zernioWebhookService = {
     // Suspendido: el estado lo fija el corte de ciclo de vida, no el proveedor.
     if (inbox.suspended === true) return { ok: true, skipped: 'inbox_suspended' };
 
-    const accountStatus = payload.event === 'account.connected' ? 'connected' : 'disconnected';
+    // restricted = Meta/la plataforma bloquea la cuenta (calidad, verificación, token
+    // vencido): se muestra como Error. recovered/connected la vuelven a Conectado.
+    const accountStatus =
+      payload.event === 'account.connected' || payload.event === 'account.recovered'
+        ? 'connected'
+        : payload.event === 'account.restricted'
+          ? 'error'
+          : 'disconnected';
     log.info(
       {
         accountId,
         event: payload.event,
-        reason: payload.account?.reason,
+        reason: payload.account?.reason ?? (payload as { restriction?: { reason?: string } }).restriction?.reason,
         reasonCode: payload.account?.reasonCode,
         disconnectionType: payload.account?.disconnectionType,
       },

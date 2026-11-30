@@ -2,6 +2,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import { FastifyInstance, FastifyRequest } from 'fastify';
 import { zernioWebhookService } from '../../services/zernio-webhook.service';
 import { dispatchToRuntime } from '../../services/agent-runtime.service';
+import { zernioCommentsService } from '../../services/zernio-comments.service';
 import type { ZernioWebhookPayload } from '../../types/zernio';
 
 type RawRequest = FastifyRequest & { rawBody?: Buffer };
@@ -20,7 +21,12 @@ function validSignature(raw: Buffer | undefined, header: unknown, secret: string
 }
 
 const MESSAGE_EVENTS = new Set(['message.received', 'message.sent']);
-const ACCOUNT_EVENTS = new Set(['account.connected', 'account.disconnected']);
+const ACCOUNT_EVENTS = new Set([
+  'account.connected',
+  'account.disconnected',
+  'account.restricted',
+  'account.recovered',
+]);
 
 export async function zernioWebhookRoutes(app: FastifyInstance): Promise<void> {
   // Parser propio SOLO en este plugin (encapsulado): guarda el body crudo para la
@@ -65,6 +71,17 @@ export async function zernioWebhookRoutes(app: FastifyInstance): Promise<void> {
       const result = await zernioWebhookService.processMessage(payload, request.log);
       if (!result.ok) return reply.status(result.status).send({ error: result.error });
 
+      // Eco de algo que mandamos por la API: si es la respuesta privada a un comentario,
+      // trae el conversationId del DM y hay que crear el chat en la bandeja.
+      if (result.skipped === 'own_api_echo') {
+        const log = request.log;
+        setImmediate(() => {
+          zernioCommentsService.linkPrivateReply(payload, log).catch((err) => {
+            log.error({ err }, 'zernio: vincular respuesta privada falló');
+          });
+        });
+      }
+
       // ACK inmediato (Zernio corta a los 5 s y reintenta); adjuntos y agente en background.
       if (result.forward || result.ingest) {
         const log = request.log;
@@ -75,6 +92,17 @@ export async function zernioWebhookRoutes(app: FastifyInstance): Promise<void> {
         });
       }
       return reply.send({ ok: true, ...(result.skipped ? { skipped: result.skipped } : {}) });
+    }
+
+    if (event === 'comment.received') {
+      // El agente puede tardar más que los 5 s que espera Zernio: ACK y en background.
+      const log = request.log;
+      setImmediate(() => {
+        zernioCommentsService.process(payload, log).catch((err) => {
+          log.error({ err }, 'zernio: procesar comentario falló');
+        });
+      });
+      return reply.send({ ok: true });
     }
 
     if (ACCOUNT_EVENTS.has(event)) {
