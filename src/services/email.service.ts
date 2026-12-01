@@ -2,8 +2,8 @@ import { Resend } from 'resend';
 import type { FastifyBaseLogger } from 'fastify';
 
 const FROM_DEFAULT = 'notificaciones@tilegra.com';
-const APP_URL = 'https://app.tilegra.com';
-const BRAND_GREEN = '#6fa417';
+export const APP_URL = 'https://app.tilegra.com';
+export const BRAND_GREEN = '#6fa417';
 
 let client: Resend | null = null;
 
@@ -25,11 +25,13 @@ function getFrom(): string {
 /**
  * Layout base de los emails transaccionales de Tilegra.
  * `cta` es opcional: si se pasa, renderiza el botón verde.
+ * `footerHtml` va debajo de la tarjeta, sobre el copyright (p.ej. el link de baja).
  */
-function layout(opts: {
+export function layout(opts: {
   title: string;
   bodyHtml: string;
   cta?: { label: string; href: string };
+  footerHtml?: string;
 }): string {
   const button = opts.cta
     ? `<a href="${opts.cta.href}" style="display:inline-block;margin-top:24px;padding:12px 24px;background-color:${BRAND_GREEN};color:#ffffff;text-decoration:none;border-radius:8px;font-weight:600;font-size:15px;">${opts.cta.label}</a>`
@@ -56,6 +58,7 @@ function layout(opts: {
             </td>
           </tr>
         </table>
+        ${opts.footerHtml ? `<p style="font-size:12px;line-height:1.6;color:#999999;margin:24px 0 0;max-width:560px;">${opts.footerHtml}</p>` : ''}
         <p style="font-size:12px;color:#aaaaaa;margin-top:24px;">
           © 2026 Tilegra · <a href="${APP_URL}" style="color:#aaaaaa;">app.tilegra.com</a>
         </p>
@@ -168,7 +171,7 @@ export const accountLifecycleEmails = {
 };
 
 /** Escapa texto de terceros (p.ej. lo que escribe un comprador) antes de meterlo en HTML. */
-function escapeHtml(text: string): string {
+export function escapeHtml(text: string): string {
   return text
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
@@ -219,9 +222,18 @@ export const emailService = {
     subject: string,
     html: string,
     log: FastifyBaseLogger,
+    headers?: Record<string, string>,
   ): Promise<boolean> {
     try {
-      await getClient().emails.send({ from: getFrom(), to, subject, html });
+      const { error } = await getClient().emails.send({
+        from: getFrom(),
+        to,
+        subject,
+        html,
+        ...(headers ? { headers } : {}),
+      });
+      // El SDK de Resend no lanza ante un rechazo de la API: devuelve `error`.
+      if (error) throw error;
       log.info({ to, subject }, 'email enviado');
       return true;
     } catch (err) {

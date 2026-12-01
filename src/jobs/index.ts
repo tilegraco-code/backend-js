@@ -12,6 +12,7 @@ import { registerChatDocumentsProcessJob } from './chat-documents-process.job';
 import { registerCasesSyncJob } from './cases-sync.job';
 import { registerCaseNotifyJob } from './case-notify.job';
 import { registerGameTimeoutJob } from './game-timeout.job';
+import { registerWeeklyReportJob } from './weekly-report.job';
 
 let tasks: ScheduledTask[] = [];
 
@@ -34,6 +35,7 @@ export function startJobs(log: FastifyBaseLogger): void {
     registerCasesSyncJob(log),
     registerCaseNotifyJob(log),
     registerGameTimeoutJob(log),
+    registerWeeklyReportJob(log),
   ];
   log.info({ count: tasks.length }, 'Cron jobs iniciados');
 }
