@@ -1,6 +1,6 @@
 # Tipos de Buddy
 
-Estado (2026-12-05): fases 1, 2, 3 y 4a hechas en la rama `tipos-de-buddy` de los 3 repos (sin pushear); migraciones `agent_kind` y `appointments` aplicadas en prod. Pendientes: 4b (documentos para el médico), 4c (cumplimiento) y 5 (copiloto).
+Estado (2026-12-05): fases 1, 2, 3, 4a y 4b hechas en la rama `tipos-de-buddy` de los 3 repos (sin pushear); migraciones `agent_kind` y `appointments` aplicadas en prod. Pendientes: 4c (cumplimiento) y 5 (copiloto).
 
 ## Problema
 
@@ -115,6 +115,12 @@ Hoy el runtime le muestra al modelo todo adjunto ([agente-tilegra/app/attachment
 - No pasa por la revisión de documentos de Casos (`app/documents.py`), que también usa el modelo y se cobra como uso.
 
 Así, el contenido médico nunca pasa por el LLM: Tilegra lo guarda y el médico lo lee.
+
+**Implementación (4b):**
+- El switch es `accepts_documents` en la agenda. Viaja al runtime dentro de `appointments`.
+- Runtime: `sealed_mode()` en `app/attachments.py`. En un Buddy de Turnos (y en un Coordinador con uno en su equipo, porque prepara el mensaje antes de saber a quién va) imágenes y documentos se reemplazan por una nota sin bajarlos, describirlos ni leerlos. Con el switch prendido la nota dice "lo va a ver el profesional"; apagado, "llevalo el día del turno". Los audios se siguen transcribiendo: son la conversación.
+- Los archivos ya se guardaban para todos los chats en `chat_documents` (bucket privado `chat-attachments`); para Turnos no se revisan.
+- Dashboard: tab **Turnos** (próximos y pasados) con los datos del paciente y los archivos del chat del turno. Cada archivo se abre con una URL firmada de 60 s, solo si el chat tiene un turno de ese Buddy.
 
 ### Datos sensibles (Ley 25.326)
 

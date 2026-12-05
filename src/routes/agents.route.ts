@@ -96,6 +96,7 @@ export async function agentsRoute(app: FastifyInstance): Promise<void> {
                   z.object({ key: z.string(), label: z.string(), duration_minutes: z.number(), description: z.string().nullable() }),
                 ),
                 coverage: z.array(z.string()),
+                accepts_documents: z.boolean(),
                 patient_fields: z.array(
                   z.object({
                     key: z.string(),

@@ -77,6 +77,7 @@ export const appointmentConfigService = {
         .filter((s) => s.active)
         .map((s) => ({ key: s.key, label: s.label, duration_minutes: s.duration_minutes, description: s.description ?? null })),
       coverage: coverageOptions(config),
+      accepts_documents: config.accepts_documents,
       patient_fields: patientFields(config).map((f) => ({
         key: f.key,
         label: f.label,
@@ -93,5 +94,6 @@ export type RuntimeAppointments = {
   professionals: { key: string; label: string; specialty: string | null }[];
   services: { key: string; label: string; duration_minutes: number; description: string | null }[];
   coverage: string[];
+  accepts_documents: boolean;
   patient_fields: { key: string; label: string; type: string; required: boolean; options?: string[] }[];
 };

@@ -69,6 +69,10 @@ export const appointmentConfigSchema = z
     }),
     // Datos EXTRA que pide el consultorio (además de nombre, DNI y cobertura).
     patient_fields: dataFieldsSchema.default([]),
+    // "El paciente puede mandar órdenes y estudios para el médico". Con o sin esto, el Buddy NUNCA
+    // ve el contenido de los archivos de un chat de Turnos (modo "guardar sin leer", ver
+    // agente-tilegra/app/attachments.py): solo cambia qué le dice al paciente.
+    accepts_documents: z.boolean().default(false),
     rules: z.object({
       min_notice_hours: z.number().int().min(0).max(168).default(2),
       max_days_ahead: z.number().int().min(1).max(180).default(30),
