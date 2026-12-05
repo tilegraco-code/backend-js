@@ -65,7 +65,15 @@ selector de rubro del dashboard aplica los módulos recomendados. El runtime tra
 - dashboard: tab Agenda con selector de rubro, núcleo y tarjetas de módulos (Fichas como
   "Próximamente"); ejemplos de consultorio y barbería.
 
-### Fase 2: página Calendario
+### Fase 2: página Calendario (hecha)
+
+Hecho: `GET /api/appointments/calendar` (`src/services/appointments-calendar.service.ts`), cancelar sin
+`chat_id`, y en el dashboard `/dashboard/calendar` (`lib/client/calendarPage.tsx`) con vista semana/día
+en la zona de la agenda, filtro por profesional, "Ocupado" de Google y cancelar desde el detalle (el
+Buddy no le avisa a la persona). El ítem del sidebar sale de `lib/db/hasAppointmentsAgent.ts`.
+
+Plan original:
+
 
 - Ítem "Calendario" en la barra lateral, visible solo si la cuenta tiene un Buddy de Turnos.
 - Vista semanal (y diaria) de todos los profesionales de todos los Buddies de Turnos: los turnos del

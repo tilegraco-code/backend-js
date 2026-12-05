@@ -3,6 +3,7 @@ import { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { AppointmentError, appointmentsService } from '../services/appointments.service';
 import { safeErr } from '../lib/safe-error';
+import { clientCalendar, MAX_CALENDAR_DAYS } from '../services/appointments-calendar.service';
 
 // Turnos. Lo llaman las tools del Buddy de Turnos en agente-tilegra (app/tools/appointments.py).
 // Ver docs/tipos-de-buddy-plan.md (fase 4).
@@ -132,13 +133,46 @@ export async function appointmentsRoutes(app: FastifyInstance): Promise<void> {
         tags: ['appointments'],
         summary: 'Cancela un turno',
         security: [{ InternalToken: [] }],
-        body: z.object({ ...agentChat, code: z.string().min(1), reason: z.string().nullish() }),
+        // Sin chat_id: también cancela el negocio desde la página Calendario del dashboard.
+        body: z.object({ agent_id: agentChat.agent_id, chat_id: z.string().nullish(), code: z.string().min(1), reason: z.string().nullish() }),
       },
     },
     async (request, reply) => {
       const b = request.body;
       try {
         return { appointment: await appointmentsService.cancel({ agentId: b.agent_id, code: b.code, reason: b.reason }, request.log) };
+      } catch (err) {
+        return handleError(err, reply);
+      }
+    },
+  );
+
+  // GET /api/appointments/calendar → turnos y ocupados de todos los Buddies de Turnos de la cuenta
+  // (página Calendario del dashboard). Ver docs/turnos-modulos-plan.md (fase 2).
+  r.get(
+    '/calendar',
+    {
+      schema: {
+        tags: ['appointments'],
+        summary: 'Calendario de turnos de una cuenta',
+        security: [{ InternalToken: [] }],
+        querystring: z.object({
+          client_id: z.coerce.number().int().positive(),
+          from: z.string().datetime({ offset: true }),
+          to: z.string().datetime({ offset: true }),
+        }),
+      },
+    },
+    async (request, reply) => {
+      const q = request.query;
+      const from = new Date(q.from);
+      const to = new Date(q.to);
+      const days = (to.getTime() - from.getTime()) / 86_400_000;
+      if (!(days > 0) || days > MAX_CALENDAR_DAYS) {
+        return reply.status(400).send({ error: `El rango tiene que ser de 1 a ${MAX_CALENDAR_DAYS} días`, code: 'invalid', detail: null });
+      }
+      try {
+        return await clientCalendar(q.client_id, from, to, request.log);
       } catch (err) {
         return handleError(err, reply);
       }
