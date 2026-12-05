@@ -1,0 +1,140 @@
+# Tipos de Buddy
+
+Estado (2026-12-05): fases 1 y 2 hechas en dashboard-tilegra (sin commitear); migración `agent_kind` aplicada en prod. Fases 3-5 pendientes. Repos: dashboard-tilegra (UI + endpoints), backend-js (runtime-config), agente-tilegra (runtime + copiloto).
+
+## Problema
+
+- El "tipo" ya existe (`agent.agent_type`: `react` | `router`), pero en la UI no se ve como tipo: un Buddy se vuelve router con un switch dentro de la tab **Derivación**.
+- **Casos** es un agregado que se prende encima de cualquier Buddy, así que se siente pegado y no como parte del agente.
+- "Derivar" significa dos cosas: pasarle la conversación a **otro Buddy** (router) y pasársela a **una persona** (`transferir_conversacion`). La gente lee "Derivación" y piensa en lo segundo.
+- Las ramas de un router tienen que vivir cada una en su propio proyecto (el editor muestra un agente por proyecto), así que armar un equipo es saltar entre Buddies sin ver la relación.
+- Queremos sumar **Turnos** (consultorios médicos) sin que sea otra tab incompatible.
+
+## Modelo
+
+Un Buddy tiene **un tipo**, que define qué hace, y una **base** igual para todos.
+
+| Tipo (`kind`) | Qué hace | Tabs propias | `agent_type` (runtime) |
+|---|---|---|---|
+| `general` | Conversa y usa tools | Tareas | `react` |
+| `cases` | Abre casos, pide datos y documentos, los lleva a Drive/Sheets | Casos + Tareas | `react` |
+| `appointments` | Da, reprograma y cancela turnos y pide los datos del paciente | Agenda + Tareas | `react` |
+| `coordinator` | No atiende: identifica el tema y pasa la conversación al Buddy que corresponde | Equipo | `router` |
+
+**Base (todos los tipos):** Personalidad, Contexto, Canales, Seguimiento, Aprendizaje, Atención humana.
+
+### Reglas
+
+1. Un Buddy que atiende tiene **una sola especialidad estructurada** (casos *o* turnos). Para combinarlas se usa un Coordinador con un Buddy por especialidad.
+2. **Las tools (Tareas) están en todos los tipos que atienden.** Casos + tools o Turnos + tools es válido; lo exclusivo es la especialidad, no las tools.
+3. **El tipo se puede cambiar después de crear el Buddy.** Se muestra un aviso con la configuración que deja de aplicar, pero esa configuración **no se borra**: queda guardada y vuelve si se elige de nuevo ese tipo. El runtime solo carga lo que corresponde al tipo actual.
+4. Un Coordinador no puede tener como rama a otro Coordinador (el runtime no soporta anidamiento, igual que hoy).
+
+## Vocabulario
+
+| Hoy | Nuevo |
+|---|---|
+| Tab "Derivación" + switch "es router" | Tipo **Coordinador**, tab **Equipo** |
+| Rama / ruta | Buddy del equipo / área |
+| Derivar a un humano / escalar | **Atención humana** ("pasar a una persona") |
+
+"Derivar" se deja de usar en la UI.
+
+## Datos
+
+```sql
+alter table public.agent
+  add column kind text not null default 'general'
+  check (kind in ('general','cases','appointments','coordinator'));
+
+-- Backfill (prod al 2026-12-05: 28 react sin casos, 2 router, 0 con casos prendido)
+update public.agent set kind = 'coordinator' where agent_type = 'router';
+update public.agent a set kind = 'cases'
+  from public.agent_case_settings s
+  where s.agent_id = a.agent_id and s.enabled and a.agent_type <> 'router';
+```
+
+- `agent_type` queda como dato del runtime y **se deriva** de `kind` (`coordinator` → `router`, el resto → `react`). Para no tocar agente-tilegra en la fase 1, el endpoint que cambia el tipo escribe las dos columnas en la misma operación. Más adelante se puede reemplazar por una columna generada.
+- `agent_case_settings.enabled` deja de ser el switch de la UI. Con `kind = 'cases'` las tools de casos se cargan; con otro tipo, no. Esto lo resuelve runtime-config en backend-js, que ya filtra qué config mandar según la topología.
+
+## Manifiesto por tipo
+
+Un único archivo compartido (ej. `lib/buddy-kinds.ts` en el dashboard, expuesto en `GET /api/catalog/buddy-kinds`) declara por tipo:
+
+- `label`, `descripcion` (una línea, para el selector y para el copiloto)
+- `tabs`: qué tabs propias muestra
+- `requeridos`: qué tiene que estar configurado para que el Buddy funcione (ej. Turnos: al menos un profesional con agenda conectada)
+- `validar(config)`: zod
+- `preguntas`: qué tiene que preguntar el copiloto, en orden
+
+La página del Buddy deja de tener `esCoordinador && ...` repartidos: toma las tabs del manifiesto. El copiloto lee el mismo manifiesto, así que la UI y el copiloto no se desincronizan.
+
+## Motor de datos compartido
+
+Hoy Casos trae su propio motor para pedir datos (campos, validación, condiciones, documentos requeridos). Se extrae como pieza reutilizable:
+
+- **Casos** = motor de datos + documentos + Drive/Sheets
+- **Turnos** = motor de datos + agenda
+
+En la UI es el mismo editor ("Datos a pedir") dentro de las dos tabs. En el runtime, la misma lógica de "falta X, pedilo / lo que llegó no es lo pedido".
+
+## Turnos (consultorios, Argentina)
+
+Configuración de la tab **Agenda**:
+
+- **Profesionales:** nombre, especialidad y agenda (Google Calendar o Cal.com, que ya están integrados)
+- **Prestaciones:** consulta, control, etc., con su duración
+- **Horarios de atención** y anticipación mínima y máxima
+- **Coberturas:** obras sociales y prepagas aceptadas, y si atiende particular
+- **Datos del paciente** (motor compartido): nombre, DNI, fecha de nacimiento, cobertura, número de afiliado, teléfono
+
+- **Documentos para el médico** (switch): "El paciente puede mandar órdenes y estudios para el médico"
+
+Tools del runtime: `buscar_turnos`, `reservar_turno`, `reprogramar_turno`, `cancelar_turno`, `mis_turnos` (identificando al paciente por DNI + teléfono del chat).
+
+### Qué se guarda
+
+- **Datos del paciente** (nombre, DNI, fecha de nacimiento, cobertura, afiliado, teléfono): en una **tabla** con RLS por cliente, asociados al turno. El turno en sí vive en la agenda del consultorio (Calendar/Cal.com); Tilegra guarda la referencia al evento para reprogramar o cancelar.
+- **Motivo de consulta:** no se pide ni se guarda por defecto. Si el consultorio lo quiere, lo activa a propósito como un dato más a pedir.
+- **Documentos** (órdenes, recetas, estudios): en **Storage**, en un bucket **privado**, reusando `chat_documents` (dedup por sha256). Se asocian al turno para que el médico los vea en el dashboard junto a ese paciente y esa fecha. Se abren con URLs firmadas de vida corta y los ven solo los usuarios de ese cliente.
+
+### Documentos: "guardar sin leer"
+
+Hoy el runtime le muestra al modelo todo adjunto ([agente-tilegra/app/attachments.py](../../agente-tilegra/app/attachments.py)): imagen → visión, PDF → texto, y `describe_images` deja una descripción en el historial. Un Buddy de Turnos **no** hace eso:
+
+- Al modelo le llega solo un aviso: *"el paciente adjuntó un archivo (receta.pdf)"*, suficiente para contestar "recibido, se lo paso al médico".
+- No se llama a visión, ni a la extracción de texto, ni a `describe_images`. El contenido no queda en el historial.
+- No pasa por la revisión de documentos de Casos (`app/documents.py`), que también usa el modelo y se cobra como uso.
+
+Así, el contenido médico nunca pasa por el LLM: Tilegra lo guarda y el médico lo lee.
+
+### Datos sensibles (Ley 25.326)
+
+- Es dato sensible todo lo referido a la salud (art. 2). En la práctica, **todo el turno** lo es: un turno con psiquiatría ya dice algo de la salud del paciente. Se tratan todos los datos del turno con ese cuidado, no solo los documentos.
+- El consultorio puede tratarlos (art. 8, establecimientos y profesionales de la salud). Tilegra es **encargado del tratamiento** (art. 25): usa los datos solo para lo que pide el consultorio, no los cruza con otros clientes, no los usa para entrenar ni para Aprendizaje, y los borra o devuelve al terminar la relación.
+- **Consentimiento:** un aviso corto cuando el agente pide los datos.
+- **Logs:** no loguear los argumentos de las tools de turnos (DNI, cobertura) ni las URLs de los documentos.
+- **Retención:** definir por cuánto tiempo se guardan los datos y los documentos después del turno (configurable por consultorio, con un default), y un cron que los borre.
+- **Región:** el proyecto de Supabase está en us-east-2 (EE. UU.). Transferir datos a un país que Argentina no considera con protección adecuada requiere consentimiento expreso o cláusulas contractuales. **Revisar con un abogado** antes de venderlo, junto con el contrato de encargado del tratamiento.
+
+Las tools sueltas de Calendar/Cal.com siguen disponibles en Tareas para un Buddy General que solo necesita ofrecer horarios. Turnos es el flujo completo con paciente y coberturas.
+
+Plantilla nueva en `/dashboard/templates`: **Consultorio médico** (`kind = 'appointments'`, precargado).
+
+## Copiloto
+
+1. Primera pregunta: *"¿Qué querés que haga tu Buddy: responder consultas, gestionar casos, dar turnos o coordinar a otros Buddies?"* Las opciones salen del manifiesto.
+2. Con el tipo definido, completa solo los `requeridos` de ese tipo (borrador mínimo armado por código, sin asumir; ver [[feedback_copiloto_menos_a_mas]]).
+3. Si piden algo de otra especialidad ("y que también tome reclamos"), propone armar un Coordinador con dos Buddies en vez de mezclar.
+4. Capacidades nuevas en el registro del copiloto: `cambiar_tipo_buddy`, `configurar_agenda`, `armar_equipo` (crear el Coordinador + sus Buddies).
+
+## Fases
+
+1. **Tipo + vocabulario.** Columna `kind` + backfill. Selector de tipo al crear (wizard) y en Personalidad para cambiarlo. Tabs según el manifiesto. Derivación → Equipo; Atención humana con su nombre. Sin cambios en el runtime.
+2. **Equipo usable.** La tab Equipo muestra los Buddies como tarjetas con link y permite crear un Buddy nuevo desde ahí mismo (resuelve el salto entre proyectos).
+3. **Motor de datos compartido.** Se extrae de Casos, sin cambiar su comportamiento.
+4. **Turnos.**
+   - 4a. Tab Agenda (profesionales, prestaciones, horarios, coberturas) + tools en agente-tilegra + tabla de datos del paciente + plantilla Consultorio médico.
+   - 4b. Documentos para el médico: modo "guardar sin leer" en el runtime, bucket privado, asociación al turno y vista en el dashboard.
+   - 4c. Cumplimiento: aviso de consentimiento, logs sin datos del paciente, retención con cron. Revisión legal (encargado del tratamiento + región) antes de venderlo.
+5. **Copiloto.** Manifiesto en el registro de capacidades y las preguntas por tipo.
