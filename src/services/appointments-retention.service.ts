@@ -26,7 +26,9 @@ export async function runAppointmentsRetention(log: FastifyBaseLogger, now = new
 
   for (const s of settings ?? []) {
     const parsed = appointmentConfigSchema.safeParse(s.config);
-    // Una agenda que no parsea igual borra con el plazo por defecto: nunca se guarda de más.
+    // El borrado es parte del módulo "Documentos y borrado": sin él, los turnos quedan como los
+    // dejó el negocio. Una agenda que no parsea igual borra con el plazo por defecto.
+    if (parsed.success && !parsed.data.modules.documents) continue;
     const days = parsed.success ? parsed.data.retention_days : 90;
     const cutoff = new Date(now.getTime() - days * DAY_MS).toISOString();
     try {

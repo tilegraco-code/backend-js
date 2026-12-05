@@ -6,13 +6,20 @@ import {
   appointmentConfigSchema,
   coverageOptions,
   isOperational,
+  isSensitive,
   patientFields,
+  VOCABULARY,
   type AppointmentConfig,
 } from '../schemas/appointment-config';
 import { refreshAgentRuntimeCache } from './agent-runtime.service';
 
 /** Agenda vacía para un Buddy que todavía no configuró nada. */
 export const EMPTY_APPOINTMENT_CONFIG: AppointmentConfig = appointmentConfigSchema.parse({
+  // Una agenda nueva arranca como consultorio con los módulos de salud: es lo más cuidadoso.
+  // El dashboard la cambia con el selector de rubro.
+  template: 'health',
+  identity: 'dni',
+  modules: { coverage: true, documents: true, privacy: true, records: false },
   professionals: [],
   services: [],
   coverage: { accepts_private: true, insurers: [] },
@@ -69,6 +76,12 @@ export const appointmentConfigService = {
     const { has_config, config } = await this.get(agentId);
     if (!has_config || !isOperational(config)) return null;
     return {
+      template: config.template,
+      vocabulary: VOCABULARY[config.template],
+      identity: config.identity,
+      modules: config.modules,
+      // Los archivos del chat se guardan sin que el modelo los lea (agente-tilegra/app/attachments.py).
+      sealed: isSensitive(config),
       timezone: config.timezone,
       professionals: config.professionals
         .filter((p) => p.active)
@@ -77,8 +90,9 @@ export const appointmentConfigService = {
         .filter((s) => s.active)
         .map((s) => ({ key: s.key, label: s.label, duration_minutes: s.duration_minutes, description: s.description ?? null })),
       coverage: coverageOptions(config),
-      accepts_documents: config.accepts_documents,
-      privacy_notice: config.privacy_notice,
+      accepts_documents: config.modules.documents && config.accepts_documents,
+      // null = el módulo de privacidad está apagado y el Buddy no da el aviso.
+      privacy_notice: config.modules.privacy ? config.privacy_notice : null,
       patient_fields: patientFields(config).map((f) => ({
         key: f.key,
         label: f.label,
@@ -91,11 +105,16 @@ export const appointmentConfigService = {
 };
 
 export type RuntimeAppointments = {
+  template: AppointmentConfig['template'];
+  vocabulary: { client: string; clients: string; provider: string; business: string };
+  identity: AppointmentConfig['identity'];
+  modules: AppointmentConfig['modules'];
+  sealed: boolean;
   timezone: string;
   professionals: { key: string; label: string; specialty: string | null }[];
   services: { key: string; label: string; duration_minutes: number; description: string | null }[];
   coverage: string[];
   accepts_documents: boolean;
-  privacy_notice: string;
+  privacy_notice: string | null;
   patient_fields: { key: string; label: string; type: string; required: boolean; options?: string[] }[];
 };

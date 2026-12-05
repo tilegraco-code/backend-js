@@ -61,15 +61,67 @@ export type Service = z.infer<typeof serviceSchema>;
 /** Datos del paciente que se piden siempre: el Buddy los necesita para reservar e identificar. */
 export const FIXED_PATIENT_KEYS = ['nombre', 'dni', 'cobertura', 'numero_afiliado'] as const;
 
-export const appointmentConfigSchema = z
+/**
+ * Rubro de la agenda. Cambia el vocabulario (paciente / cliente) y los valores con que arranca;
+ * no limita qué módulos se pueden prender. Ver docs/turnos-modulos-plan.md.
+ */
+export const TEMPLATES = ['health', 'beauty', 'services'] as const;
+export type AgendaTemplate = (typeof TEMPLATES)[number];
+
+export const VOCABULARY: Record<AgendaTemplate, { client: string; clients: string; provider: string; business: string }> = {
+  health: { client: 'paciente', clients: 'pacientes', provider: 'profesional', business: 'consultorio' },
+  beauty: { client: 'cliente', clients: 'clientes', provider: 'profesional', business: 'local' },
+  services: { client: 'cliente', clients: 'clientes', provider: 'profesional', business: 'negocio' },
+};
+
+/**
+ * Módulos opcionales de la agenda. El núcleo (profesionales, prestaciones, datos de la persona y
+ * reglas de anticipación) está siempre.
+ * - coverage: obras sociales y prepagas.
+ * - documents: recibir archivos para el profesional + borrado automático de datos y archivos.
+ * - privacy: aviso de privacidad antes de pedir datos.
+ * - records: fichas de clientes (fase 3, todavía no hace nada).
+ */
+export const modulesSchema = z.object({
+  coverage: z.boolean().default(false),
+  documents: z.boolean().default(false),
+  privacy: z.boolean().default(false),
+  records: z.boolean().default(false),
+});
+export type AgendaModules = z.infer<typeof modulesSchema>;
+
+/**
+ * Agendas guardadas antes de los módulos: eran todas de consultorio, con DNI, coberturas, aviso y
+ * borrado. Se leen así para que no cambie nada hasta que el usuario las vuelva a guardar.
+ */
+function withLegacyDefaults(raw: unknown): unknown {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw;
+  const r = raw as Record<string, unknown>;
+  if (r.modules !== undefined) return raw;
+  return {
+    ...r,
+    template: r.template ?? 'health',
+    identity: r.identity ?? 'dni',
+    modules: { coverage: true, documents: true, privacy: true, records: false },
+  };
+}
+
+export const appointmentConfigSchema = z.preprocess(withLegacyDefaults, z
   .object({
+    template: z.enum(TEMPLATES).default('health'),
+    // Cómo se reconoce a la persona para ver, cambiar o cancelar sus turnos: por DNI (y el mismo
+    // chat) o solo por el chat. En los dos casos, desde otro chat hace falta el código del turno.
+    identity: z.enum(['dni', 'chat']).default('dni'),
+    modules: modulesSchema.default({}),
     timezone: z.string().default('America/Argentina/Buenos_Aires'),
     professionals: z.array(professionalSchema).max(30),
     services: z.array(serviceSchema).max(50),
-    coverage: z.object({
-      accepts_private: z.boolean().default(true),
-      insurers: z.array(z.string().trim().min(1)).max(100).default([]),
-    }),
+    coverage: z
+      .object({
+        accepts_private: z.boolean().default(true),
+        insurers: z.array(z.string().trim().min(1)).max(100).default([]),
+      })
+      .default({}),
     // Datos EXTRA que pide el consultorio (además de nombre, DNI y cobertura).
     patient_fields: dataFieldsSchema.default([]),
     // "El paciente puede mandar órdenes y estudios para el médico". Con o sin esto, el Buddy NUNCA
@@ -109,16 +161,17 @@ export const appointmentConfigSchema = z
         ctx.addIssue({ code: 'custom', message: `«${f.label}» ya se pide siempre`, path: ['patient_fields', i, 'key'] });
       }
     });
-    if (!c.coverage.accepts_private && c.coverage.insurers.length === 0) {
+    if (c.modules.coverage && !c.coverage.accepts_private && c.coverage.insurers.length === 0) {
       ctx.addIssue({ code: 'custom', message: 'Elegí al menos una cobertura o aceptá pacientes particulares', path: ['coverage'] });
     }
-  });
+  }));
 export type AppointmentConfig = z.infer<typeof appointmentConfigSchema>;
 
 export const PARTICULAR = 'Particular';
 
 /** Coberturas que se aceptan, tal como se le ofrecen al paciente. */
 export function coverageOptions(c: AppointmentConfig): string[] {
+  if (!c.modules.coverage) return [];
   return [...c.coverage.insurers, ...(c.coverage.accepts_private ? [PARTICULAR] : [])];
 }
 
@@ -128,13 +181,11 @@ export function coverageOptions(c: AppointmentConfig): string[] {
  * los datos de un caso.
  */
 export function patientFields(c: AppointmentConfig): DataField[] {
-  const fixed: DataField[] = [
-    { key: 'nombre', label: 'Nombre y apellido', type: 'string', required: true },
-    { key: 'dni', label: 'DNI', type: 'string', required: true },
-  ];
+  const fixed: DataField[] = [{ key: 'nombre', label: 'Nombre y apellido', type: 'string', required: true }];
+  if (c.identity === 'dni') fixed.push({ key: 'dni', label: 'DNI', type: 'string', required: true });
   const options = coverageOptions(c);
   // Solo particular → no hace falta preguntar.
-  if (c.coverage.insurers.length > 0) {
+  if (c.modules.coverage && c.coverage.insurers.length > 0) {
     fixed.push({ key: 'cobertura', label: 'Cobertura (obra social o prepaga)', type: 'enum', options, required: true });
     fixed.push({ key: 'numero_afiliado', label: 'Número de afiliado', type: 'string', required: false });
   }
@@ -144,4 +195,9 @@ export function patientFields(c: AppointmentConfig): DataField[] {
 /** ¿Alcanza para dar turnos? Sin esto el runtime no recibe las tools. */
 export function isOperational(c: AppointmentConfig): boolean {
   return c.professionals.some((p) => p.active) && c.services.some((s) => s.active);
+}
+
+/** ¿Los datos de esta agenda son de salud? Define el modo "guardar sin leer" de los archivos. */
+export function isSensitive(c: AppointmentConfig): boolean {
+  return c.template === 'health' || c.modules.documents;
 }

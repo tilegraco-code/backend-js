@@ -5,8 +5,8 @@
 // Google Calendar del consultorio (un calendario por profesional); la tabla `appointments` guarda
 // solo los que reservó el Buddy, para poder gestionarlos y saber de quién son.
 //
-// Identificación del paciente: DNI + el mismo chat en el que reservó. Desde otro chat hace falta
-// el código del turno ("T-4821") que se le da al reservar.
+// Identificación de la persona (config.identity): DNI + el mismo chat en el que reservó, o solo el
+// chat. Desde otro chat hace falta el código del turno ("T-4821") que se le da al reservar.
 //
 // Los mensajes de AppointmentError los lee el modelo y los explica al paciente: van en criollo y
 // dicen qué hacer.
@@ -152,7 +152,7 @@ export const appointmentsService = {
       eventId = (event.id as string | undefined) ?? null;
     } catch (err) {
       log.error({ err: safeErr(err), agentId: input.agentId }, 'appointments: no se pudo crear el evento');
-      throw new AppointmentError('calendar', 'No pude anotar el turno en la agenda del consultorio. Probá de nuevo en un rato.');
+      throw new AppointmentError('calendar', 'No pude anotar el turno en la agenda. Probá de nuevo en un rato.');
     }
 
     const { data, error } = await supabase
@@ -166,7 +166,8 @@ export const appointmentsService = {
         service_key: service.key,
         start_at: start.toISOString(),
         end_at: end.toISOString(),
-        patient_dni: normalizeDni(String(patient.dni)),
+        // Sin DNI (identificación por chat) la columna queda vacía.
+        patient_dni: patient.dni != null ? normalizeDni(String(patient.dni)) : '',
         patient_data: patient,
         calendar_id: pro.calendar_id,
         event_id: eventId,
@@ -196,10 +197,12 @@ export const appointmentsService = {
 
     if (input.code) {
       query = query.eq('code', normalizeCode(input.code));
+    } else if (config.identity === 'chat') {
+      query = query.eq('chat_id', input.chatId);
     } else if (input.dni) {
       query = query.eq('patient_dni', normalizeDni(input.dni)).eq('chat_id', input.chatId);
     } else {
-      throw new AppointmentError('invalid', 'Necesito el DNI del paciente (o el código del turno) para buscar sus turnos.');
+      throw new AppointmentError('invalid', 'Necesito el DNI (o el código del turno) para buscar los turnos.');
     }
     const { data, error } = await query.limit(10);
     if (error) throw error;
@@ -228,7 +231,7 @@ export const appointmentsService = {
       }
     } catch (err) {
       log.error({ err: safeErr(err), code: row.code }, 'appointments: no se pudo mover el evento');
-      throw new AppointmentError('calendar', 'No pude mover el turno en la agenda del consultorio. Probá de nuevo en un rato.');
+      throw new AppointmentError('calendar', 'No pude mover el turno en la agenda. Probá de nuevo en un rato.');
     }
 
     const { data, error } = await supabase
@@ -255,7 +258,7 @@ export const appointmentsService = {
       const status = (err as { code?: number })?.code;
       if (status !== 404 && status !== 410) {
         log.error({ err: safeErr(err), code: row.code }, 'appointments: no se pudo borrar el evento');
-        throw new AppointmentError('calendar', 'No pude sacar el turno de la agenda del consultorio. Probá de nuevo en un rato.');
+        throw new AppointmentError('calendar', 'No pude sacar el turno de la agenda. Probá de nuevo en un rato.');
       }
     }
     const now = new Date().toISOString();
@@ -316,7 +319,7 @@ async function busy(clientId: number, config: AppointmentConfig, pro: Profession
   try {
     events = await googleCalendarService.busyEvents(clientId, pro.calendar_id, timeMin, timeMax, excludeEventId);
   } catch {
-    throw new AppointmentError('calendar', 'No pude leer la agenda del consultorio. Probá de nuevo en un rato o pasale la conversación a una persona.');
+    throw new AppointmentError('calendar', 'No pude leer la agenda. Probá de nuevo en un rato o pasale la conversación a una persona.');
   }
   return events
     .map((e): Interval | null => {
@@ -359,7 +362,7 @@ async function assertFreeSlot(
   excludeEventId?: string | null,
 ): Promise<Date> {
   const start = parseLocalDateTime(startText, config.timezone);
-  if (!start) throw new AppointmentError('invalid', 'El horario tiene que venir como AAAA-MM-DDTHH:MM (hora del consultorio).');
+  if (!start) throw new AppointmentError('invalid', 'El horario tiene que venir como AAAA-MM-DDTHH:MM (hora local).');
   const day = localParts(start, config.timezone).date;
   const slots = await freeSlots(clientId, config, pro, service, day, 1, excludeEventId);
   if (!slots.some((s) => s.getTime() === start.getTime())) {
@@ -403,9 +406,9 @@ function cleanPatient(config: AppointmentConfig, raw: Record<string, unknown>): 
 
 function describePending(ev: DataFieldsEvaluation): string {
   const parts: string[] = [];
-  if (ev.missing_data.length) parts.push('Faltan datos del paciente: ' + ev.missing_data.map((m) => `${m.label} (clave ${m.key}${m.options ? `, una de: ${m.options.join(', ')}` : ''})`).join('; ') + '.');
+  if (ev.missing_data.length) parts.push('Faltan datos: ' + ev.missing_data.map((m) => `${m.label} (clave ${m.key}${m.options ? `, una de: ${m.options.join(', ')}` : ''})`).join('; ') + '.');
   if (ev.invalid_data.length) parts.push('Datos a corregir: ' + ev.invalid_data.map((m) => `${m.label}: ${m.message}`).join('; ') + '.');
-  return parts.join(' ') + ' Pedíselos al paciente y volvé a llamar a reservar_turno.';
+  return parts.join(' ') + ' Pedíselos y volvé a llamar a reservar_turno.';
 }
 
 function eventDescription(config: AppointmentConfig, code: string, patient: Record<string, unknown>): string {

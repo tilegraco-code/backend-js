@@ -90,6 +90,11 @@ export async function agentsRoute(app: FastifyInstance): Promise<void> {
             // runtime no le adjunta esas tools. Ver docs/tipos-de-buddy-plan.md (fase 4).
             appointments: z
               .object({
+                template: z.enum(['health', 'beauty', 'services']),
+                vocabulary: z.object({ client: z.string(), clients: z.string(), provider: z.string(), business: z.string() }),
+                identity: z.enum(['dni', 'chat']),
+                modules: z.object({ coverage: z.boolean(), documents: z.boolean(), privacy: z.boolean(), records: z.boolean() }),
+                sealed: z.boolean(),
                 timezone: z.string(),
                 professionals: z.array(z.object({ key: z.string(), label: z.string(), specialty: z.string().nullable() })),
                 services: z.array(
@@ -97,7 +102,7 @@ export async function agentsRoute(app: FastifyInstance): Promise<void> {
                 ),
                 coverage: z.array(z.string()),
                 accepts_documents: z.boolean(),
-                privacy_notice: z.string(),
+                privacy_notice: z.string().nullable(),
                 patient_fields: z.array(
                   z.object({
                     key: z.string(),
