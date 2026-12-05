@@ -1,6 +1,6 @@
 # Tipos de Buddy
 
-Estado (2026-12-05): fases 1 a 4 (4a, 4b y 4c) hechas en la rama `tipos-de-buddy` de los 3 repos (sin pushear); migraciones `agent_kind`, `appointments` y `appointments_purge` aplicadas en prod. Pendiente: 5 (copiloto) y la revisión legal (docs/turnos-datos-de-salud.md).
+Estado (2026-12-05): fases 1 a 5 hechas en la rama `tipos-de-buddy` de los 3 repos (sin pushear); migraciones `agent_kind`, `appointments` y `appointments_purge` aplicadas en prod. Pendiente: revisión legal (docs/turnos-datos-de-salud.md), prueba real con el dentista y que el copiloto configure los tipos de caso.
 
 ## Problema
 
@@ -159,3 +159,11 @@ Plantilla nueva en `/dashboard/templates`: **Consultorio médico** (`kind = 'app
    - 4b. Documentos para el médico: modo "guardar sin leer" en el runtime, bucket privado, asociación al turno y vista en el dashboard.
    - 4c. Cumplimiento: aviso de consentimiento, logs sin datos del paciente, retención con cron. Revisión legal (encargado del tratamiento + región) antes de venderlo.
 5. **Copiloto.** Manifiesto en el registro de capacidades y las preguntas por tipo.
+
+**Implementación (5):**
+- El manifiesto viaja en `GET /api/capabilities` (`kinds`): el copiloto no tiene su propia lista. Lógica pura en `agente-tilegra/app/copilot/buddy_kinds.py`.
+- Armado: negocio → **tipo** (chips, una sola opción) → objetivos → canales. Elegir el tipo ES pedir lo que hace: entra como primer objetivo y se confirma con los demás. Si escribe en vez de tocar un chip, se toma solo si se entiende un tipo. Si no elige en 2 preguntas, queda General y figura en "Elegido por mí".
+- El objetivo del tipo no pasa por el plan de herramientas (un Buddy de Turnos no recibe ofertas de Google Calendar del catálogo) y un Coordinador no recibe herramientas. Se crea con `kind`; el cierre dice qué falta (agenda, tipos de caso, equipo) y no arranca la validación hasta que el tipo esté configurado.
+- Charla: `change_kind` (tarjeta con lo que deja de aplicar), `configure_agenda` (profesionales con horarios, prestaciones con duración, coberturas, reglas; sin horarios o sin duración no se inventan: se pregunta) y `build_team` (busca los Buddies por nombre, mínimo 2). Agenda o equipo en un Buddy de otro tipo → propone cambiar el tipo primero. Agenda y equipo se releen al aplicar para no pisar cambios hechos en la pantalla.
+- Mezclar especialidades (un Buddy de Turnos que también tome reclamos) → el copiloto explica que conviene un Coordinador con un Buddy para cada cosa.
+- Falta: tipos de caso desde el copiloto (hoy lo manda a la pestaña Casos) y crear los Buddies del equipo desde la misma charla (hoy: «Nueva conversación» y después `build_team`).
