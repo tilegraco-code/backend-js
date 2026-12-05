@@ -5,6 +5,7 @@ import { agentSystemMessageService } from '../services/agent-system-message.serv
 import { composioService } from '../services/composio.service';
 import { refreshAgentRuntimeCache, dispatchToRuntime } from '../services/agent-runtime.service';
 import { casesService } from '../services/cases.service';
+import { appointmentConfigService } from '../services/appointment-config.service';
 import { supabase } from '../lib/supabase';
 
 const errorResponseSchema = z.object({ error: z.string() });
@@ -85,6 +86,27 @@ export async function agentsRoute(app: FastifyInstance): Promise<void> {
             // Tipos de caso activos. Vacío = el agente no trabaja con casos y el runtime no le
             // adjunta las tools de casos. Ver docs/documentos-y-casos-plan.md.
             case_types: z.array(z.object({ key: z.string(), label: z.string(), description: z.string() })),
+            // Agenda de un Buddy de Turnos (agent.kind = 'appointments'). null = no da turnos y el
+            // runtime no le adjunta esas tools. Ver docs/tipos-de-buddy-plan.md (fase 4).
+            appointments: z
+              .object({
+                timezone: z.string(),
+                professionals: z.array(z.object({ key: z.string(), label: z.string(), specialty: z.string().nullable() })),
+                services: z.array(
+                  z.object({ key: z.string(), label: z.string(), duration_minutes: z.number(), description: z.string().nullable() }),
+                ),
+                coverage: z.array(z.string()),
+                patient_fields: z.array(
+                  z.object({
+                    key: z.string(),
+                    label: z.string(),
+                    type: z.string(),
+                    required: z.boolean(),
+                    options: z.array(z.string()).optional(),
+                  }),
+                ),
+              })
+              .nullable(),
             // Argumentos fijos de las tools de Composio: { SLUG: { param: valor } } (ej. qué
             // planilla lee). El runtime los oculta del esquema del LLM y los inyecta al ejecutar.
             tool_args: z.record(z.string(), z.record(z.string(), z.unknown())),
@@ -101,15 +123,16 @@ export async function agentsRoute(app: FastifyInstance): Promise<void> {
         // las tools a Composio (para un router es una llamada al pedo).
         const { data: agent } = await supabase
           .from('agent')
-          .select('project_id, agent_type')
+          .select('project_id, agent_type, kind')
           .eq('agent_id', agentId)
           .maybeSingle();
         const agent_type = ((agent as { agent_type?: string } | null)?.agent_type ?? 'react') as
           | 'react'
           | 'router';
         const isRouter = agent_type === 'router';
+        const isAppointments = (agent as { kind?: string } | null)?.kind === 'appointments';
 
-        const [system_message, tools, apiToolsRes, routesRes, case_types, tool_args] = await Promise.all([
+        const [system_message, tools, apiToolsRes, routesRes, case_types, tool_args, appointments] = await Promise.all([
           isRouter
             ? agentSystemMessageService.buildRouterInstructions(agentId)
             : agentSystemMessageService.build(agentId),
@@ -135,6 +158,7 @@ export async function agentsRoute(app: FastifyInstance): Promise<void> {
           isRouter
             ? Promise.resolve({} as Record<string, Record<string, unknown>>)
             : composioService.getAgentToolArgs(agentId),
+          isAppointments ? appointmentConfigService.forRuntime(agentId) : Promise.resolve(null),
         ]);
 
         const api_tools = (apiToolsRes.data ?? []).map((t) => ({
@@ -191,6 +215,7 @@ export async function agentsRoute(app: FastifyInstance): Promise<void> {
           routes,
           case_types,
           tool_args,
+          appointments,
         };
       } catch (e) {
         return reply.status(502).send({ error: (e as Error)?.message ?? 'Error desconocido' });

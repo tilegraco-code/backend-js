@@ -1,6 +1,6 @@
 # Tipos de Buddy
 
-Estado (2026-12-05): fases 1, 2 y 3 hechas en la rama `tipos-de-buddy` de los 3 repos (sin pushear); migración `agent_kind` aplicada en prod. Fases 4-5 pendientes. Repos: dashboard-tilegra (UI + endpoints), backend-js (runtime-config), agente-tilegra (runtime + copiloto).
+Estado (2026-12-05): fases 1, 2, 3 y 4a hechas en la rama `tipos-de-buddy` de los 3 repos (sin pushear); migraciones `agent_kind` y `appointments` aplicadas en prod. Pendientes: 4b (documentos para el médico), 4c (cumplimiento) y 5 (copiloto).
 
 ## Problema
 
@@ -90,7 +90,15 @@ Configuración de la tab **Agenda**:
 
 - **Documentos para el médico** (switch): "El paciente puede mandar órdenes y estudios para el médico"
 
-Tools del runtime: `buscar_turnos`, `reservar_turno`, `reprogramar_turno`, `cancelar_turno`, `mis_turnos` (identificando al paciente por DNI + teléfono del chat).
+Tools del runtime: `buscar_turnos`, `reservar_turno`, `reprogramar_turno`, `cancelar_turno`, `mis_turnos`.
+
+**Identificación del paciente:** DNI + el mismo chat en el que reservó. Desde otro chat hace falta el **código del turno** (`T-4821`) que el Buddy le da al reservar. No se usa número de historia clínica: un consultorio chico no lo tiene y el paciente no lo sabe.
+
+**Implementación (4a):**
+- Agenda: un JSON por Buddy en `agent_appointment_settings.config`, validado por `src/schemas/appointment-config.ts`. Nombre y DNI se piden siempre; cobertura y número de afiliado si hay obras sociales cargadas; los datos extra salen del motor compartido.
+- Horarios: `src/services/appointment-slots.ts` (puro, con tests): horario de atención del profesional menos lo ocupado en su Google Calendar (incluye eventos de día completo), con anticipación mínima y máxima, en la zona horaria del consultorio. Los turnos arrancan al inicio de cada franja y se suceden cada la duración de la prestación.
+- Reservas: `src/services/appointments.service.ts` + `POST /api/appointments/...`. Antes de reservar o reprogramar se vuelve a verificar que el horario esté libre. El evento lleva código y datos del paciente; la fila de `appointments` guarda chat, código, DNI y el id del evento.
+- Runtime: `runtime-config` manda `appointments` solo si `kind = 'appointments'` y la agenda tiene al menos un profesional y una prestación activos; agente-tilegra arma las tools en `app/tools/appointments.py`.
 
 ### Qué se guarda
 

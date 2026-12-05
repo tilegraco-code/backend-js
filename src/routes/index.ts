@@ -23,6 +23,8 @@ import { agentsRoute } from './agents.route';
 import { chatDocumentsRoutes } from './chat-documents.route';
 import { casesRoutes } from './cases.route';
 import { caseConfigRoutes } from './case-config.route';
+import { appointmentsRoutes } from './appointments.route';
+import { appointmentConfigRoutes } from './appointment-config.route';
 import { metaCapiRoute } from './meta-capi.route';
 import { zernioOauthRoutes, zernioRoutes } from './zernio-oauth.route';
 import { internalTokenAuth } from '../middlewares/auth.middleware';
@@ -88,6 +90,8 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
       await api.register(chatDocumentsRoutes, { prefix: '/chats' });
       await api.register(casesRoutes, { prefix: '/cases' });
       await api.register(caseConfigRoutes, { prefix: '/agents' });
+      await api.register(appointmentsRoutes, { prefix: '/appointments' });
+      await api.register(appointmentConfigRoutes, { prefix: '/agents' });
       await api.register(zernioRoutes, { prefix: '/zernio' });
     },
     { prefix: '/api' },

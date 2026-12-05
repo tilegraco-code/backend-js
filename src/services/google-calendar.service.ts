@@ -142,6 +142,47 @@ export const googleCalendarService = {
     return shapeEvent(res.data);
   },
 
+  /**
+   * Bloques ocupados entre dos instantes, paginando (una agenda de consultorio pasa los 50
+   * eventos en una semana). Los eventos de día completo vienen con `date` y se devuelven tal
+   * cual: quien llama los convierte con la zona horaria del consultorio. Se ignoran los
+   * cancelados y los marcados como "libre". `excludeEventId` sirve para reprogramar un turno sin
+   * que se choque consigo mismo.
+   */
+  async busyEvents(
+    clientId: number,
+    calendarId: string,
+    timeMin: Date,
+    timeMax: Date,
+    excludeEventId?: string | null,
+  ): Promise<{ id: string | null; start: { dateTime?: string; date?: string }; end: { dateTime?: string; date?: string } }[]> {
+    const cal = await calendarClient(clientId);
+    const out: { id: string | null; start: { dateTime?: string; date?: string }; end: { dateTime?: string; date?: string } }[] = [];
+    let pageToken: string | undefined;
+    for (let page = 0; page < 10; page++) {
+      const res = await cal.events.list({
+        calendarId,
+        timeMin: timeMin.toISOString(),
+        timeMax: timeMax.toISOString(),
+        singleEvents: true,
+        maxResults: 250,
+        pageToken,
+      });
+      for (const e of res.data.items ?? []) {
+        if (e.status === 'cancelled' || e.transparency === 'transparent') continue;
+        if (excludeEventId && e.id === excludeEventId) continue;
+        out.push({
+          id: e.id ?? null,
+          start: { dateTime: e.start?.dateTime ?? undefined, date: e.start?.date ?? undefined },
+          end: { dateTime: e.end?.dateTime ?? undefined, date: e.end?.date ?? undefined },
+        });
+      }
+      pageToken = res.data.nextPageToken ?? undefined;
+      if (!pageToken) break;
+    }
+    return out;
+  },
+
   async deleteEvent(clientId: number, calendarId: string, eventId: string): Promise<void> {
     const cal = await calendarClient(clientId);
     await cal.events.delete({ calendarId, eventId });
