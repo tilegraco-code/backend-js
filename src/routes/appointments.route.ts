@@ -2,6 +2,7 @@ import { FastifyInstance, FastifyReply } from 'fastify';
 import { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { AppointmentError, appointmentsService } from '../services/appointments.service';
+import { safeErr } from '../lib/safe-error';
 
 // Turnos. Lo llaman las tools del Buddy de Turnos en agente-tilegra (app/tools/appointments.py).
 // Ver docs/tipos-de-buddy-plan.md (fase 4).
@@ -15,7 +16,7 @@ function handleError(err: unknown, reply: FastifyReply) {
     const status = { not_configured: 409, invalid: 400, missing_data: 422, not_found: 404, unavailable: 409, calendar: 502 }[err.code];
     return reply.status(status).send({ error: err.message, code: err.code, detail: err.detail ?? null });
   }
-  reply.log.error({ err }, 'appointments: error inesperado');
+  reply.log.error({ err: safeErr(err) }, 'appointments: error inesperado');
   return reply.status(500).send({ error: 'No se pudo completar la operación del turno', code: 'internal', detail: null });
 }
 

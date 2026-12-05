@@ -13,6 +13,7 @@
 import { FastifyBaseLogger } from 'fastify';
 import { randomInt } from 'node:crypto';
 import { supabase } from '../lib/supabase';
+import { safeErr } from '../lib/safe-error';
 import { patientFields, type AppointmentConfig, type Professional, type Service } from '../schemas/appointment-config';
 import { appointmentConfigService } from './appointment-config.service';
 import { evaluateDataFields, type DataFieldsEvaluation } from './data-fields';
@@ -150,7 +151,7 @@ export const appointmentsService = {
       });
       eventId = (event.id as string | undefined) ?? null;
     } catch (err) {
-      log.error({ err, agentId: input.agentId }, 'appointments: no se pudo crear el evento');
+      log.error({ err: safeErr(err), agentId: input.agentId }, 'appointments: no se pudo crear el evento');
       throw new AppointmentError('calendar', 'No pude anotar el turno en la agenda del consultorio. Probá de nuevo en un rato.');
     }
 
@@ -175,7 +176,8 @@ export const appointmentsService = {
     if (error || !data) {
       // El evento ya está en la agenda: sin la fila no se puede gestionar, así que se deshace.
       if (eventId) await googleCalendarService.deleteEvent(clientId, pro.calendar_id, eventId).catch(() => undefined);
-      throw error ?? new Error('appointments: insert sin fila');
+      // Sin el detalle de Postgres: puede traer los valores de la fila (datos del paciente).
+      throw new Error(`appointments: insert falló (${error?.code ?? 'sin fila'})`);
     }
     log.info({ agentId: input.agentId, code }, 'appointments: turno reservado');
     return view(config, data as AppointmentRow);
@@ -225,7 +227,7 @@ export const appointmentsService = {
         });
       }
     } catch (err) {
-      log.error({ err, code: row.code }, 'appointments: no se pudo mover el evento');
+      log.error({ err: safeErr(err), code: row.code }, 'appointments: no se pudo mover el evento');
       throw new AppointmentError('calendar', 'No pude mover el turno en la agenda del consultorio. Probá de nuevo en un rato.');
     }
 
@@ -252,7 +254,7 @@ export const appointmentsService = {
       // 404/410: el consultorio ya lo borró a mano. Cualquier otra cosa: se avisa y no se marca.
       const status = (err as { code?: number })?.code;
       if (status !== 404 && status !== 410) {
-        log.error({ err, code: row.code }, 'appointments: no se pudo borrar el evento');
+        log.error({ err: safeErr(err), code: row.code }, 'appointments: no se pudo borrar el evento');
         throw new AppointmentError('calendar', 'No pude sacar el turno de la agenda del consultorio. Probá de nuevo en un rato.');
       }
     }

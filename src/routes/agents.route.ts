@@ -97,6 +97,7 @@ export async function agentsRoute(app: FastifyInstance): Promise<void> {
                 ),
                 coverage: z.array(z.string()),
                 accepts_documents: z.boolean(),
+                privacy_notice: z.string(),
                 patient_fields: z.array(
                   z.object({
                     key: z.string(),

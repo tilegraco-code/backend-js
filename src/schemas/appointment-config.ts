@@ -7,6 +7,9 @@ import { z } from 'zod';
 import { KEY, dataFieldsSchema, type DataField } from './data-fields';
 
 const keySchema = z.string().regex(KEY, 'Clave inválida');
+
+export const DEFAULT_PRIVACY_NOTICE =
+  'Para darte el turno te voy a pedir algunos datos. Los usamos solo para gestionar tu turno con el consultorio y se borran después de la consulta.';
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 export const WEEKDAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const;
@@ -73,6 +76,11 @@ export const appointmentConfigSchema = z
     // ve el contenido de los archivos de un chat de Turnos (modo "guardar sin leer", ver
     // agente-tilegra/app/attachments.py): solo cambia qué le dice al paciente.
     accepts_documents: z.boolean().default(false),
+    // Aviso que el Buddy da ANTES de pedir el primer dato del paciente (consentimiento informado,
+    // Ley 25.326). Lo puede ajustar el consultorio.
+    privacy_notice: z.string().trim().min(10).max(400).default(DEFAULT_PRIVACY_NOTICE),
+    // Días después del turno en que se borran los datos del paciente y sus archivos.
+    retention_days: z.number().int().min(7).max(3650).default(90),
     rules: z.object({
       min_notice_hours: z.number().int().min(0).max(168).default(2),
       max_days_ahead: z.number().int().min(1).max(180).default(30),

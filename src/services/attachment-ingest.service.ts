@@ -155,7 +155,8 @@ function slug(value: string): string {
  * Sin esto, el catálogo en PDF que un negocio manda a cada cliente se guardaba entero una vez
  * por chat: un PDF de 16 MB mandado a 53 chats eran 850 MB, y así se llenó el plan de Storage.
  * Se busca dentro del mismo cliente porque el dashboard autoriza por el prefijo
- * `<client_id>/` del path. Nada borra archivos del bucket, así que compartir el path es seguro.
+ * `<client_id>/` del path. Lo único que borra archivos del bucket es la retención de Turnos
+ * (appointments-retention.service), y solo cuando ninguna otra fila usa ese path.
  *
  * Si la búsqueda falla se sube igual: un archivo repetido es mejor que un adjunto perdido.
  */

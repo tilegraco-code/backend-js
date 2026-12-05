@@ -2,6 +2,7 @@ import { FastifyInstance } from 'fastify';
 import { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { appointmentConfigService } from '../services/appointment-config.service';
+import { safeErr } from '../lib/safe-error';
 
 // Agenda de un Buddy de Turnos. La consume el tab "Agenda" del dashboard, que verifica la sesión y
 // que el agente sea del cliente antes de llamar acá. Ver docs/tipos-de-buddy-plan.md (fase 4).
@@ -17,7 +18,7 @@ export async function appointmentConfigRoutes(app: FastifyInstance): Promise<voi
       try {
         return await appointmentConfigService.get(request.params.agentId);
       } catch (err) {
-        request.log.error({ err }, 'appointment-config: lectura falló');
+        request.log.error({ err: safeErr(err) }, 'appointment-config: lectura falló');
         return reply.status(500).send({ error: 'No se pudo leer la agenda' });
       }
     },
@@ -43,7 +44,7 @@ export async function appointmentConfigRoutes(app: FastifyInstance): Promise<voi
         }
         return { ok: true, config: result.config };
       } catch (err) {
-        request.log.error({ err }, 'appointment-config: guardado falló');
+        request.log.error({ err: safeErr(err) }, 'appointment-config: guardado falló');
         return reply.status(500).send({ error: 'No se pudo guardar la agenda' });
       }
     },

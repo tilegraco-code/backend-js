@@ -78,6 +78,7 @@ export const appointmentConfigService = {
         .map((s) => ({ key: s.key, label: s.label, duration_minutes: s.duration_minutes, description: s.description ?? null })),
       coverage: coverageOptions(config),
       accepts_documents: config.accepts_documents,
+      privacy_notice: config.privacy_notice,
       patient_fields: patientFields(config).map((f) => ({
         key: f.key,
         label: f.label,
@@ -95,5 +96,6 @@ export type RuntimeAppointments = {
   services: { key: string; label: string; duration_minutes: number; description: string | null }[];
   coverage: string[];
   accepts_documents: boolean;
+  privacy_notice: string;
   patient_fields: { key: string; label: string; type: string; required: boolean; options?: string[] }[];
 };

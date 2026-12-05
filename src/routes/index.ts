@@ -7,6 +7,7 @@ import { adminFollowUpRoute } from './admin/follow-up.route';
 import { adminAccountLifecycleRoute } from './admin/account-lifecycle.route';
 import { adminUsageBillingRoute } from './admin/usage-billing.route';
 import { adminWeeklyReportRoute } from './admin/weekly-report.route';
+import { adminAppointmentsRetentionRoute } from './admin/appointments-retention.route';
 import { weeklyReportUnsubscribeRoute } from './weekly-report-unsubscribe.route';
 import { tiendanubeOauthRoutes } from './tiendanube-oauth.route';
 import { tiendanubeRoutes } from './tiendanube.route';
@@ -79,6 +80,7 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
       await api.register(adminAccountLifecycleRoute, { prefix: '/admin' });
       await api.register(adminUsageBillingRoute, { prefix: '/admin' });
       await api.register(adminWeeklyReportRoute, { prefix: '/admin' });
+      await api.register(adminAppointmentsRetentionRoute, { prefix: '/admin' });
       await api.register(tiendanubeRoutes, { prefix: '/tiendanube' });
       await api.register(shipnowRoutes, { prefix: '/shipnow' });
       await api.register(woocommerceRoutes, { prefix: '/woocommerce' });

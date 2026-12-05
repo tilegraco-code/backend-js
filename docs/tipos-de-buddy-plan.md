@@ -1,6 +1,6 @@
 # Tipos de Buddy
 
-Estado (2026-12-05): fases 1, 2, 3, 4a y 4b hechas en la rama `tipos-de-buddy` de los 3 repos (sin pushear); migraciones `agent_kind` y `appointments` aplicadas en prod. Pendientes: 4c (cumplimiento) y 5 (copiloto).
+Estado (2026-12-05): fases 1 a 4 (4a, 4b y 4c) hechas en la rama `tipos-de-buddy` de los 3 repos (sin pushear); migraciones `agent_kind`, `appointments` y `appointments_purge` aplicadas en prod. Pendiente: 5 (copiloto) y la revisión legal (docs/turnos-datos-de-salud.md).
 
 ## Problema
 
@@ -130,6 +130,13 @@ Así, el contenido médico nunca pasa por el LLM: Tilegra lo guarda y el médico
 - **Logs:** no loguear los argumentos de las tools de turnos (DNI, cobertura) ni las URLs de los documentos.
 - **Retención:** definir por cuánto tiempo se guardan los datos y los documentos después del turno (configurable por consultorio, con un default), y un cron que los borre.
 - **Región:** el proyecto de Supabase está en us-east-2 (EE. UU.). Transferir datos a un país que Argentina no considera con protección adecuada requiere consentimiento expreso o cláusulas contractuales. **Revisar con un abogado** antes de venderlo, junto con el contrato de encargado del tratamiento.
+
+**Implementación (4c):**
+- Consentimiento: `privacy_notice` en la agenda (texto por defecto editable). La tool `reservar_turno` le indica al modelo darlo antes del primer dato.
+- Retención: `retention_days` en la agenda (90 por defecto, 7 a 3650). Job diario 04:00 AR (`appointments-retention.job`, apagable con `APPOINTMENTS_RETENTION_ENABLED=false`) + `POST /api/admin/appointments-retention/run`. Vacía `patient_data` y `patient_dni`, marca `purged_at` y borra los archivos del chat recibidos antes del plazo (en Storage, solo si ninguna otra fila usa el mismo archivo). No toca el calendario del consultorio ni el historial del chat.
+- Logs: `src/lib/safe-error.ts`; los errores de Turnos se registran sin el pedido (googleapis trae la descripción del evento) ni el detalle de Postgres.
+- LangSmith apagado para los chats de Turnos (`tracing_context(enabled=False)` en `/invoke`).
+- Para el abogado: `docs/turnos-datos-de-salud.md`.
 
 Las tools sueltas de Calendar/Cal.com siguen disponibles en Tareas para un Buddy General que solo necesita ofrecer horarios. Turnos es el flujo completo con paciente y coberturas.
 
