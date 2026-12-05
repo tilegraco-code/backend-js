@@ -1,8 +1,57 @@
 // Operaciones sobre Google Calendar (API v3) con el cliente OAuth por client_id.
 // Scope: calendar.events (lectura/escritura de eventos). Disponibilidad se infiere
 // listando eventos del rango (no usamos freebusy para no pedir calendar.readonly).
+//
+// Turnos (busyEvents, createEvent, updateEvent, deleteEvent) usa la cuenta de Google Calendar
+// conectada por COMPOSIO (es la que el cliente conecta hoy desde Integraciones). Si no tiene, cae
+// a la conexión propia vieja (google_connections), para quien la conectó antes.
 import { google, calendar_v3 } from 'googleapis';
 import { googleApiService } from './google-api.service';
+import { composioService } from './composio.service';
+
+const API = 'https://www.googleapis.com/calendar/v3';
+const TOOLKIT = 'googlecalendar';
+
+export class GoogleCalendarError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+    this.name = 'GoogleCalendarError';
+  }
+}
+
+/**
+ * Llama la API de Calendar con la cuenta de Composio. `null` = el cliente no la tiene conectada
+ * (se usa la conexión propia). Un error de Google se lanza con su status (sin el body: puede traer
+ * la descripción del evento, con datos del paciente).
+ */
+async function viaComposio(
+  clientId: number,
+  method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+  path: string,
+  query?: Record<string, string | number>,
+  body?: unknown,
+): Promise<{ data: unknown } | null> {
+  const res = await composioService.request(clientId, TOOLKIT, { method, endpoint: `${API}${path}`, query, body });
+  if (!res.connected) return null;
+  if (res.status >= 400) {
+    const msg = (res.data as { error?: { message?: string } } | null)?.error?.message;
+    throw new GoogleCalendarError(res.status, `Google Calendar respondió ${res.status}${msg ? `: ${msg.slice(0, 120)}` : ''}`);
+  }
+  return { data: res.data };
+}
+
+const calPath = (calendarId: string) => `/calendars/${encodeURIComponent(calendarId)}`;
+
+function eventBody(input: UpdateEventInput): calendar_v3.Schema$Event {
+  const b: calendar_v3.Schema$Event = {};
+  if (input.summary !== undefined) b.summary = input.summary;
+  if (input.description !== undefined) b.description = input.description;
+  if (input.location !== undefined) b.location = input.location;
+  if (input.start !== undefined) b.start = { dateTime: input.start, timeZone: input.timezone };
+  if (input.end !== undefined) b.end = { dateTime: input.end, timeZone: input.timezone };
+  if (input.attendees !== undefined) b.attendees = input.attendees.map((email) => ({ email }));
+  return b;
+}
 
 async function calendarClient(clientId: number) {
   const auth = await googleApiService.authorizedClient(clientId);
@@ -108,6 +157,8 @@ export const googleCalendarService = {
     calendarId: string,
     input: CreateEventInput,
   ): Promise<Record<string, unknown>> {
+    const viaC = await viaComposio(clientId, 'POST', `${calPath(calendarId)}/events`, undefined, eventBody({ ...input, attendees: input.attendees ?? [] }));
+    if (viaC) return shapeEvent(viaC.data as calendar_v3.Schema$Event);
     const cal = await calendarClient(clientId);
     const res = await cal.events.insert({
       calendarId,
@@ -129,15 +180,10 @@ export const googleCalendarService = {
     eventId: string,
     input: UpdateEventInput,
   ): Promise<Record<string, unknown>> {
+    const requestBody = eventBody(input);
+    const viaC = await viaComposio(clientId, 'PATCH', `${calPath(calendarId)}/events/${encodeURIComponent(eventId)}`, undefined, requestBody);
+    if (viaC) return shapeEvent(viaC.data as calendar_v3.Schema$Event);
     const cal = await calendarClient(clientId);
-    const requestBody: calendar_v3.Schema$Event = {};
-    if (input.summary !== undefined) requestBody.summary = input.summary;
-    if (input.description !== undefined) requestBody.description = input.description;
-    if (input.location !== undefined) requestBody.location = input.location;
-    if (input.start !== undefined) requestBody.start = { dateTime: input.start, timeZone: input.timezone };
-    if (input.end !== undefined) requestBody.end = { dateTime: input.end, timeZone: input.timezone };
-    if (input.attendees !== undefined) requestBody.attendees = input.attendees.map((email) => ({ email }));
-
     const res = await cal.events.patch({ calendarId, eventId, requestBody });
     return shapeEvent(res.data);
   },
@@ -156,18 +202,27 @@ export const googleCalendarService = {
     timeMax: Date,
     excludeEventId?: string | null,
   ): Promise<{ id: string | null; start: { dateTime?: string; date?: string }; end: { dateTime?: string; date?: string } }[]> {
-    const cal = await calendarClient(clientId);
     const out: { id: string | null; start: { dateTime?: string; date?: string }; end: { dateTime?: string; date?: string } }[] = [];
     let pageToken: string | undefined;
+    let native: calendar_v3.Calendar | null = null;
     for (let page = 0; page < 10; page++) {
-      const res = await cal.events.list({
-        calendarId,
+      const query: Record<string, string | number> = {
         timeMin: timeMin.toISOString(),
         timeMax: timeMax.toISOString(),
-        singleEvents: true,
+        singleEvents: 'true',
         maxResults: 250,
-        pageToken,
-      });
+        ...(pageToken ? { pageToken } : {}),
+      };
+      let data: calendar_v3.Schema$Events;
+      const viaC = native ? null : await viaComposio(clientId, 'GET', `${calPath(calendarId)}/events`, query);
+      if (viaC) {
+        data = viaC.data as calendar_v3.Schema$Events;
+      } else {
+        native = native ?? (await calendarClient(clientId));
+        data = (await native.events.list({ calendarId, timeMin: timeMin.toISOString(), timeMax: timeMax.toISOString(),
+          singleEvents: true, maxResults: 250, pageToken })).data;
+      }
+      const res = { data };
       for (const e of res.data.items ?? []) {
         if (e.status === 'cancelled' || e.transparency === 'transparent') continue;
         if (excludeEventId && e.id === excludeEventId) continue;
@@ -184,6 +239,8 @@ export const googleCalendarService = {
   },
 
   async deleteEvent(clientId: number, calendarId: string, eventId: string): Promise<void> {
+    const viaC = await viaComposio(clientId, 'DELETE', `${calPath(calendarId)}/events/${encodeURIComponent(eventId)}`);
+    if (viaC) return;
     const cal = await calendarClient(clientId);
     await cal.events.delete({ calendarId, eventId });
   },

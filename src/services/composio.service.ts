@@ -169,6 +169,21 @@ export type SearchedToolkit = {
   connected: boolean;
 };
 
+/** ID de la cuenta conectada (cacheado unos minutos: se usa en cada consulta del proxy). */
+async function cachedAccountId(
+  clientId: number,
+  toolkit: string,
+  status: (clientId: number, toolkit: string) => Promise<{ accountId: string | null }>,
+): Promise<string | null> {
+  const key = `${clientId}:${tk(toolkit)}`;
+  const hit = proxyAccountCache.get(key);
+  if (hit && Date.now() - hit.ts < PROXY_ACCOUNT_TTL_MS) return hit.accountId;
+  const accountId = (await status(clientId, toolkit)).accountId;
+  // Solo se cachea lo encontrado: recién conectada, la cuenta tiene que verse en la próxima consulta.
+  if (accountId) proxyAccountCache.set(key, { accountId, ts: Date.now() });
+  return accountId;
+}
+
 export const composioService = {
   /** Toolkits disponibles (para el browse en la UI). Cacheado en proceso (ver TTL). */
   async listToolkits() {
@@ -421,15 +436,7 @@ export const composioService = {
     endpoint: string,
     query: Record<string, string | number> = {},
   ): Promise<{ connected: false } | { connected: true; status: number; data: unknown }> {
-    const key = `${clientId}:${tk(toolkit)}`;
-    const hit = proxyAccountCache.get(key);
-    let accountId: string | null;
-    if (hit && Date.now() - hit.ts < PROXY_ACCOUNT_TTL_MS) {
-      accountId = hit.accountId;
-    } else {
-      accountId = (await this.connectionStatus(clientId, toolkit)).accountId;
-      proxyAccountCache.set(key, { accountId, ts: Date.now() });
-    }
+    const accountId = await cachedAccountId(clientId, toolkit, (c, t) => this.connectionStatus(c, t));
     if (!accountId) return { connected: false };
 
     const res = (await client().tools.proxyExecute({
@@ -437,6 +444,29 @@ export const composioService = {
       method: 'GET',
       connectedAccountId: accountId,
       parameters: Object.entries(query).map(([name, value]) => ({ in: 'query' as const, name, value })),
+    })) as { status?: number; data?: unknown };
+    return { connected: true, status: res.status ?? 0, data: res.data };
+  },
+
+  /**
+   * Como `proxy`, pero con cualquier método y body: llama la API de la app con la cuenta conectada
+   * del cliente (Composio pone la auth). `endpoint` puede ser la URL completa (Google Calendar la
+   * necesita: con un path relativo a la base de Composio da 404). Sin cuenta ACTIVE devuelve
+   * `{ connected: false }` sin llamar.
+   */
+  async request(
+    clientId: number,
+    toolkit: string,
+    input: { method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'; endpoint: string; query?: Record<string, string | number>; body?: unknown },
+  ): Promise<{ connected: false } | { connected: true; status: number; data: unknown }> {
+    const accountId = await cachedAccountId(clientId, toolkit, (c, t) => this.connectionStatus(c, t));
+    if (!accountId) return { connected: false };
+    const res = (await client().tools.proxyExecute({
+      endpoint: input.endpoint,
+      method: input.method,
+      connectedAccountId: accountId,
+      ...(input.body !== undefined ? { body: input.body } : {}),
+      parameters: Object.entries(input.query ?? {}).map(([name, value]) => ({ in: 'query' as const, name, value })),
     })) as { status?: number; data?: unknown };
     return { connected: true, status: res.status ?? 0, data: res.data };
   },
