@@ -12,6 +12,7 @@ import { supabase } from '../lib/supabase';
 import type { N8nForwardPayload } from './n8n-forward';
 import { mercadolibreApiService } from './mercadolibre-api.service';
 import { mercadolibreService, prepareText, renderSaleTemplate } from './mercadolibre.service';
+import { parseSaleRules, pickSaleMessage } from './mercadolibre-sale-rules';
 import {
   describeForInbox,
   ingestAttachments,
@@ -251,7 +252,6 @@ export const mercadolibreWebhookService = {
 
     const packId = String(order.pack_id ?? order.id);
     const buyerName = order.buyer?.nickname ?? null;
-    const firstItem = order.order_items?.[0]?.item?.title ?? null;
 
     // Snapshot de la orden. `greeted_at` NO se toca acá: lo escribe el claim.
     const { error: upsertError } = await supabase.from('mercadolibre_orders').upsert(
@@ -276,14 +276,26 @@ export const mercadolibreWebhookService = {
 
     const settings = await mercadolibreService.getSettings(inbox.client_id, mlUserId);
     // Dos condiciones separadas a propósito: el cliente puede apagar el aviso sin
-    // perder la plantilla que eligió.
+    // perder las plantillas que eligió.
     if (!settings.sale_enabled) return { ok: true, skipped: 'sale_message_off' };
-    if (!settings.sale_template) return { ok: true, skipped: 'no_template' };
+
+    // Regla de la publicación si tiene una ("skip" = no mandar nada); si no, la default.
+    const decision = pickSaleMessage(
+      order.order_items,
+      parseSaleRules(settings.sale_rules),
+      settings.sale_template,
+    );
+    if (decision.kind === 'skip') {
+      if (decision.reason === 'rule_skip') {
+        log.info({ orderId, itemId: decision.itemId }, 'mercadolibre: aviso de venta salteado por regla de la publicación');
+      }
+      return { ok: true, skipped: decision.reason };
+    }
 
     const body = prepareText(
-      renderSaleTemplate(settings.sale_template, {
+      renderSaleTemplate(decision.template, {
         comprador: buyerName,
-        producto: firstItem,
+        producto: decision.itemTitle,
         orden: String(order.id),
         total: order.total_amount != null ? String(order.total_amount) : null,
       }),

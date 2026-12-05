@@ -32,6 +32,8 @@ export type MercadolibreSettings = {
   ml_user_id: number;
   sale_enabled: boolean;
   sale_template: string | null;
+  /** Excepciones por publicación (ver mercadolibre-sale-rules.ts). Sin validar: pasar por parseSaleRules. */
+  sale_rules: unknown;
   questions_enabled: boolean;
   questions_workflow_id: number | null;
   questions_signature: string | null;
@@ -194,7 +196,7 @@ export const mercadolibreService = {
     const { data, error } = await supabase
       .from('mercadolibre_settings')
       .select(
-        'client_id, ml_user_id, sale_enabled, sale_template, questions_enabled, questions_workflow_id, questions_signature',
+        'client_id, ml_user_id, sale_enabled, sale_template, sale_rules, questions_enabled, questions_workflow_id, questions_signature',
       )
       .eq('client_id', clientId)
       .eq('ml_user_id', mlUserId)
@@ -206,6 +208,7 @@ export const mercadolibreService = {
         ml_user_id: mlUserId,
         sale_enabled: false,
         sale_template: null,
+        sale_rules: [],
         questions_enabled: false,
         questions_workflow_id: null,
         questions_signature: null,
