@@ -6,31 +6,15 @@
 //
 // Los operadores son un set CERRADO a propósito. Una configuración no puede romper el
 // evaluador y cada falla se puede explicar en una frase.
+//
+// Los DATOS que se le piden al cliente (dataFieldSchema) no son exclusivos de los casos: viven
+// en ./data-fields.ts para que otros tipos de Buddy (Turnos) los reusen. Ver
+// docs/tipos-de-buddy-plan.md.
 import { z } from 'zod';
+import { DATA_REF, KEY, dataFieldsSchema, fieldTypeSchema, keySchema } from './data-fields';
 
-const KEY = /^[a-z][a-z0-9_]{0,49}$/;
-const keySchema = z.string().regex(KEY, 'Solo minúsculas, números y guión bajo; empieza con letra');
-
-/** Referencia a un dato del caso: "data.patente". */
-export const DATA_REF = /^data\.([a-z][a-z0-9_]{0,49})$/;
-
-export const fieldTypeSchema = z.enum(['string', 'date', 'number', 'boolean', 'enum']);
-export type FieldType = z.infer<typeof fieldTypeSchema>;
-
-export const dataFieldSchema = z
-  .object({
-    key: keySchema,
-    label: z.string().min(1),
-    type: fieldTypeSchema.default('string'),
-    options: z.array(z.string().min(1)).min(1).optional(),
-    required: z.boolean().default(true),
-    hint: z.string().optional(),
-  })
-  .refine((f) => f.type !== 'enum' || (f.options?.length ?? 0) > 0, {
-    message: 'Un dato de tipo opciones necesita al menos una opción',
-    path: ['options'],
-  });
-export type DataField = z.infer<typeof dataFieldSchema>;
+export { DATA_REF, fieldTypeSchema, dataFieldSchema } from './data-fields';
+export type { FieldType, DataField } from './data-fields';
 
 /** Condición sobre los datos del caso. Decide si un requisito aplica. */
 export const conditionSchema = z.object({
@@ -62,17 +46,12 @@ export type DocumentRequirement = z.infer<typeof documentRequirementSchema>;
 
 export const caseDefinitionSchema = z
   .object({
-    data: z.array(dataFieldSchema).default([]),
+    data: dataFieldsSchema.default([]),
     documents: z.array(documentRequirementSchema).default([]),
   })
   .superRefine((def, ctx) => {
-    const keys = new Set<string>();
-    def.data.forEach((f, i) => {
-      if (keys.has(f.key)) {
-        ctx.addIssue({ code: 'custom', message: `Dato repetido: ${f.key}`, path: ['data', i, 'key'] });
-      }
-      keys.add(f.key);
-    });
+    // Los repetidos ya los marca dataFieldsSchema; acá solo hacen falta las claves.
+    const keys = new Set(def.data.map((f) => f.key));
 
     const checkRef = (value: unknown, path: (string | number)[]) => {
       if (typeof value !== 'string') return;

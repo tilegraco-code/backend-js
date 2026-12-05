@@ -1,6 +1,6 @@
 # Tipos de Buddy
 
-Estado (2026-12-05): fases 1 y 2 hechas en dashboard-tilegra (sin commitear); migración `agent_kind` aplicada en prod. Fases 3-5 pendientes. Repos: dashboard-tilegra (UI + endpoints), backend-js (runtime-config), agente-tilegra (runtime + copiloto).
+Estado (2026-12-05): fases 1, 2 y 3 hechas en la rama `tipos-de-buddy` de los 3 repos (sin pushear); migración `agent_kind` aplicada en prod. Fases 4-5 pendientes. Repos: dashboard-tilegra (UI + endpoints), backend-js (runtime-config), agente-tilegra (runtime + copiloto).
 
 ## Problema
 
