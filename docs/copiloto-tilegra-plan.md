@@ -79,7 +79,7 @@ Leyenda: ✅ endpoint listo · 🟡 existe pero hay que ajustarlo · ❌ falta e
 | Conectar WhatsApp por QR (Evolution) | `POST /api/evolution/inboxes/connect` + `GET .../qr` | ✅ |
 | Reconectar / sincronizar estado | `POST .../reconnect`, `.../sync-status` | ✅ |
 | Asignar agente al inbox, espera por canal | `PATCH /api/unipile/inboxes/[id]` (`workflow_id`, `response_delay_seconds`) | ✅ |
-| Config MercadoLibre del inbox | `PATCH /api/unipile/inboxes/[id]/mercadolibre` | 🟡 falta GET (la página lee `mercadolibre_settings` directo) |
+| Config MercadoLibre del inbox (aviso de venta + reglas por publicación + preguntas) | `GET`/`PATCH /api/unipile/inboxes/[id]/mercadolibre`, buscador `GET .../mercadolibre/items?q=` | ✅ el copiloto configura el aviso de venta (acción `ml_sale`, 2026-12-05); las preguntas todavía no |
 | Borrar inbox | `DELETE` (unipile / evolution) | ✅ |
 | Widget web (snippets) | `GET/POST /api/web-snippets`, `PATCH/DELETE [id]` | ✅ |
 
