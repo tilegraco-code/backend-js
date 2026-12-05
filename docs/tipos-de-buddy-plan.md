@@ -1,6 +1,6 @@
 # Tipos de Buddy
 
-Estado (2026-12-05): fases 1 a 5 hechas en la rama `tipos-de-buddy` de los 3 repos (sin pushear); migraciones `agent_kind`, `appointments` y `appointments_purge` aplicadas en prod. Pendiente: revisión legal (docs/turnos-datos-de-salud.md), prueba real con el dentista y que el copiloto configure los tipos de caso.
+Estado (2026-12-05): fases 1 a 5 hechas en la rama `tipos-de-buddy` de los 3 repos (sin pushear); migraciones `agent_kind`, `appointments` y `appointments_purge` aplicadas en prod. Pendiente: revisión legal (docs/turnos-datos-de-salud.md) y prueba real con el dentista.
 
 ## Problema
 
@@ -166,4 +166,6 @@ Plantilla nueva en `/dashboard/templates`: **Consultorio médico** (`kind = 'app
 - El objetivo del tipo no pasa por el plan de herramientas (un Buddy de Turnos no recibe ofertas de Google Calendar del catálogo) y un Coordinador no recibe herramientas. Se crea con `kind`; el cierre dice qué falta (agenda, tipos de caso, equipo) y no arranca la validación hasta que el tipo esté configurado.
 - Charla: `change_kind` (tarjeta con lo que deja de aplicar), `configure_agenda` (profesionales con horarios, prestaciones con duración, coberturas, reglas; sin horarios o sin duración no se inventan: se pregunta) y `build_team` (busca los Buddies por nombre, mínimo 2). Agenda o equipo en un Buddy de otro tipo → propone cambiar el tipo primero. Agenda y equipo se releen al aplicar para no pisar cambios hechos en la pantalla.
 - Mezclar especialidades (un Buddy de Turnos que también tome reclamos) → el copiloto explica que conviene un Coordinador con un Buddy para cada cosa.
-- Falta: tipos de caso desde el copiloto (hoy lo manda a la pestaña Casos) y crear los Buddies del equipo desde la misma charla (hoy: «Nueva conversación» y después `build_team`).
+- `configure_cases`: crea, cambia o desactiva tipos de caso (cuándo se abre, datos con su tipo, documentos), prefijo del número, links de Drive y Sheets. Un tipo nuevo sin "cuándo" o sin nada para pedir no se propone: se pregunta. `settings.enabled` se calcula como la pestaña (hay un tipo activo).
+- `build_team` también CREA los Buddies que no existen (tipo que dijo o General; nombre, "Me ocupo de <área>", y el contexto y estilo del Coordinador). Un nombre ambiguo se pregunta, nunca se crea un duplicado. Se crean al aplicar, antes de guardar el equipo.
+- Falta: pasar al Buddy recién creado en la misma conversación (hoy: «quiero ajustar a <nombre>»).

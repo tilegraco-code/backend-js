@@ -34,9 +34,9 @@ Leyenda: ✅ endpoint listo · 🟡 existe pero hay que ajustarlo · ❌ falta e
 | Editar nombre / rol / contexto / estilo | tab Personalidad, Contexto | `PATCH /api/agents/[id]` | ✅ |
 | Editar tareas | tab Tareas | `PUT /api/agents/[id]/tasks` | ✅ |
 | Tipo de Buddy (General, Casos, Turnos, Coordinador) | modal de creación, Personalidad | `POST /api/workflows {kind}`, `PATCH /api/agents/[id]/kind`; opciones en `GET /api/capabilities` → `kinds` | ✅ (copiloto: pregunta al armar + `change_kind`) |
-| Equipo de un Coordinador | tab Equipo | `GET/PUT /api/agents/[id]/routes` | ✅ (copiloto: `build_team`) |
+| Equipo de un Coordinador | tab Equipo | `GET/PUT /api/agents/[id]/routes` | ✅ (copiloto: `build_team`, crea los Buddies que falten) |
 | Agenda de un Buddy de Turnos | tab Agenda | `GET/PUT /api/agents/[id]/agenda` | ✅ (copiloto: `configure_agenda`) |
-| Casos | tab Casos | `PUT /api/agents/[id]/casos` | ✅ |
+| Casos | tab Casos | `GET/PUT /api/agents/[id]/casos` | ✅ (copiloto: `configure_cases`) |
 | Aprendizajes | tab Aprendizaje | `GET/PATCH /api/agents/[id]/learnings` | ✅ |
 | Toolkits de Composio del agente | panel de tools | `GET/PUT /api/agents/[id]/toolkits` | ✅ |
 | Activar / pausar agente, follow-ups | detalle | `PATCH /api/workflows/[id]` | 🟡 todavía lee la fila de n8n; limpiar (n8n desvinculado) |
