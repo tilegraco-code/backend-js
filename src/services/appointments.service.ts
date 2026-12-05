@@ -16,6 +16,8 @@ import { supabase } from '../lib/supabase';
 import { safeErr } from '../lib/safe-error';
 import { patientFields, type AppointmentConfig, type Professional, type Service } from '../schemas/appointment-config';
 import { appointmentConfigService } from './appointment-config.service';
+import { clientRecordsService } from './client-records.service';
+import { fillFromRecord } from './client-records-logic';
 import { evaluateDataFields, type DataFieldsEvaluation } from './data-fields';
 import { googleCalendarService } from './google-calendar.service';
 import {
@@ -54,6 +56,12 @@ type AppointmentRow = {
   patient_data: Record<string, unknown>;
   calendar_id: string;
   event_id: string | null;
+};
+
+export type RecordView = {
+  nombre: string;
+  datos: { key: string; label: string; value: string }[];
+  ultimo_turno: string | null;
 };
 
 export type AppointmentView = {
@@ -127,6 +135,14 @@ export const appointmentsService = {
 
     // Datos del paciente: el motor compartido dice qué falta o no es válido.
     const patient = cleanPatient(config, input.patient);
+    // Módulo Fichas: si ya reservó desde este chat, lo que no mandó el modelo sale de su ficha.
+    if (config.modules.records) {
+      const rec = await clientRecordsService.matchForBooking(clientId, input.chatId, patient).catch((err) => {
+        log.warn({ err: safeErr(err), agentId: input.agentId }, 'appointments: no se pudo leer la ficha');
+        return null;
+      });
+      if (rec) Object.assign(patient, fillFromRecord(config, patient, rec));
+    }
     const ev = evaluateDataFields(patientFields(config), patient);
     // El DNI es texto para el motor genérico; acá se exige que sea un DNI.
     if (patient.dni != null && !/^\d{6,9}$/.test(normalizeDni(String(patient.dni)))) {
@@ -181,7 +197,37 @@ export const appointmentsService = {
       throw new Error(`appointments: insert falló (${error?.code ?? 'sin fila'})`);
     }
     log.info({ agentId: input.agentId, code }, 'appointments: turno reservado');
+    if (config.modules.records) {
+      // La ficha es un extra: si falla, el turno igual queda reservado.
+      try {
+        const recordId = await clientRecordsService.upsertFromBooking(clientId, input.chatId, patient, start.toISOString());
+        await supabase.from('appointments').update({ record_id: recordId }).eq('id', (data as AppointmentRow).id);
+      } catch (err) {
+        log.warn({ err: safeErr(err), agentId: input.agentId }, 'appointments: no se pudo guardar la ficha');
+      }
+    }
     return view(config, data as AppointmentRow);
+  },
+
+  /**
+   * Módulo Fichas: los datos guardados de quienes reservaron desde ESTE chat, para no volver a
+   * pedirlos. Nunca por DNI desde otro chat.
+   */
+  async records(input: { agentId: number; chatId: string }): Promise<RecordView[]> {
+    const { config, clientId } = await loadAgent(input.agentId);
+    if (!config.modules.records) return [];
+    const recs = await clientRecordsService.forChat(clientId, input.chatId);
+    const fields = patientFields(config);
+    return recs.map((r) => {
+      const values: Record<string, unknown> = { nombre: r.name, ...(r.dni ? { dni: r.dni } : {}), ...r.data };
+      return {
+        nombre: r.name,
+        datos: fields
+          .filter((f) => values[f.key] != null && String(values[f.key]).trim() !== '')
+          .map((f) => ({ key: f.key, label: f.label, value: String(values[f.key]) })),
+        ultimo_turno: r.last_appointment_at ? formatLocal(new Date(r.last_appointment_at), config.timezone) : null,
+      };
+    });
   },
 
   /** Próximos turnos del paciente: mismo chat + DNI, o el código del turno. */

@@ -104,6 +104,27 @@ export async function appointmentsRoutes(app: FastifyInstance): Promise<void> {
     },
   );
 
+  // POST /api/appointments/records → fichas de quienes reservaron desde este chat (módulo Fichas).
+  r.post(
+    '/records',
+    {
+      schema: {
+        tags: ['appointments'],
+        summary: 'Fichas guardadas del chat',
+        security: [{ InternalToken: [] }],
+        body: z.object(agentChat),
+      },
+    },
+    async (request, reply) => {
+      const b = request.body;
+      try {
+        return { records: await appointmentsService.records({ agentId: b.agent_id, chatId: b.chat_id }) };
+      } catch (err) {
+        return handleError(err, reply);
+      }
+    },
+  );
+
   // POST /api/appointments/reschedule
   r.post(
     '/reschedule',

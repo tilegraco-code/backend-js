@@ -84,7 +84,24 @@ Plan original:
   la cuenta.
 - Acciones desde el calendario: cancelar un turno (mismo camino que la tool).
 
-### Fase 3: Fichas
+### Fase 3: Fichas (hecha)
+
+Hecho:
+- Tabla `client_records` (migración `dashboard-tilegra/supabase/migrations/20261205_client_records.sql`, aplicada) y `appointments.record_id`.
+- backend-js: `client-records.service.ts` y `client-records-logic.ts`.
+  - Una ficha por DNI, o por chat + nombre si la agenda no pide DNI, porque desde un mismo WhatsApp pueden reservar varias personas.
+  - Al reservar con el módulo prendido se crea o actualiza la ficha, y lo que el modelo no mandó se completa desde la ficha del mismo chat. Una cobertura que ya no se acepta no se completa.
+  - `POST /api/appointments/records` devuelve las fichas del chat.
+- agente-tilegra: tool `datos_guardados`, presente solo con el módulo.
+  - El Buddy confirma los datos en vez de volver a pedirlos y pregunta para quién es el turno si hay varias personas.
+  - Nunca revela una ficha a otro chat, aunque tenga el DNI.
+  - El copiloto prende y apaga el módulo.
+- dashboard: página `/dashboard/fichas` (`lib/client/recordsPage.tsx`).
+  - Buscador, datos, notas internas que el Buddy no ve y turnos.
+  - Borrar la ficha borra también los datos de la persona en sus turnos. Avisa que el evento de Google y el chat no se tocan.
+  - El ítem del sidebar aparece con el módulo prendido o si ya hay fichas.
+
+Plan original:
 
 - Tabla `client_records` por cuenta: identificador (DNI o chat), nombre, datos, notas del negocio,
   creada/actualizada. Los turnos apuntan a la ficha.
