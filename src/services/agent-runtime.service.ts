@@ -7,6 +7,40 @@ import { supabase } from '../lib/supabase';
 import { outgoingMessageService } from './outgoing-message.service';
 import { forwardToN8n, N8nForwardPayload } from './n8n-forward';
 import { casesService } from './cases.service';
+import { zernioApiService } from './zernio-api.service';
+
+// Messenger lo muestra 20 s y WhatsApp 25 s: se renueva antes de que se apague.
+const TYPING_REFRESH_MS = 15_000;
+// Tope por si el turno se cuelga: no dejar a nadie "escribiendo" para siempre.
+const TYPING_MAX_MS = 3 * 60_000;
+
+/**
+ * Muestra "escribiendo…" y lo renueva hasta que se llame a la función devuelta. Best-effort:
+ * un fallo se loguea y el turno sigue igual. Arranca con el turno, así que durante la espera
+ * del canal (debounce) también se ve: para el contacto el Buddy ya está atendiendo.
+ */
+function startTyping(
+  target: NonNullable<N8nForwardPayload['typing']>,
+  log: FastifyBaseLogger,
+): () => void {
+  const startedAt = Date.now();
+  let timer: NodeJS.Timeout | null = null;
+  let stopped = false;
+  const tick = () => {
+    if (stopped) return;
+    zernioApiService.sendTyping(target).catch((err) => {
+      log.warn({ err, conversationId: target.conversationId }, 'zernio: "escribiendo…" falló');
+    });
+    if (Date.now() - startedAt + TYPING_REFRESH_MS < TYPING_MAX_MS) {
+      timer = setTimeout(tick, TYPING_REFRESH_MS);
+    }
+  };
+  tick();
+  return () => {
+    stopped = true;
+    if (timer) clearTimeout(timer);
+  };
+}
 
 export type InvokeResponse = {
   response?: string | null;
@@ -135,6 +169,7 @@ export async function runViaAgent(
     log.error({ err, chatId: payload.chat_id }, 'no se pudo leer el caso activo del chat');
     return null;
   });
+  const stopTyping = payload.typing ? startTyping(payload.typing, log) : null;
   const result = await invokeAgent(
     {
       agentId,
@@ -154,7 +189,7 @@ export async function runViaAgent(
         : {}),
     },
     log,
-  );
+  ).finally(() => stopTyping?.());
   if (!result) return;
 
   // Debounce descartó este turno (llegó un mensaje más nuevo).

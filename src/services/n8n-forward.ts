@@ -30,6 +30,11 @@ export type N8nForwardPayload = {
    * global del runtime. Como `attachments`, n8n lo ignora.
    */
   response_delay_seconds?: number | null;
+  /**
+   * Conversación de Zernio donde mostrar "escribiendo…" mientras corre el turno. Solo viene
+   * si el canal lo tiene prendido (ver typingEnabled en zernio-webhook.service). n8n lo ignora.
+   */
+  typing?: { conversationId: string; accountId: string };
 };
 
 /**

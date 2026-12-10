@@ -68,12 +68,25 @@ type ResolvedInbox = {
   workflow_id: number | null;
   suspended: boolean | null;
   response_delay_seconds: number | null;
+  typing_indicator: boolean | null;
 };
+
+// Canales de Zernio que muestran "escribiendo…". TikTok no lo soporta.
+const TYPING_PROVIDERS = new Set(['WHATSAPP', 'INSTAGRAM', 'MESSENGER']);
+
+/**
+ * NULL = default del canal. En WhatsApp arranca apagado: el "escribiendo…" marca el mensaje
+ * como leído, así que el contacto ve el tilde azul antes de que llegue la respuesta.
+ */
+export function typingEnabled(provider: string, setting: boolean | null): boolean {
+  if (!TYPING_PROVIDERS.has(provider)) return false;
+  return setting ?? provider !== 'WHATSAPP';
+}
 
 async function resolveInbox(accountId: string): Promise<ResolvedInbox | null> {
   const { data } = await supabase
     .from('unipile_inboxes')
-    .select('id, client_id, workflow_id, suspended, response_delay_seconds')
+    .select('id, client_id, workflow_id, suspended, response_delay_seconds, typing_indicator')
     .eq('account_id', accountId)
     .eq('source', 'zernio')
     .maybeSingle();
@@ -255,6 +268,9 @@ export const zernioWebhookService = {
               nombre: contactName,
               question: contentText,
               response_delay_seconds: inbox.response_delay_seconds,
+              ...(typingEnabled(provider, inbox.typing_indicator)
+                ? { typing: { conversationId: msg.conversationId, accountId } }
+                : {}),
               ...(instructions ? { instructions } : {}),
             },
           },

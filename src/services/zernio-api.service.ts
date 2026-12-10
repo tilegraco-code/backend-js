@@ -191,6 +191,21 @@ export const zernioApiService = {
     return res.data ?? {};
   },
 
+  /**
+   * "Escribiendo…" en la conversación. Best-effort: Zernio devuelve 200 aunque la plataforma
+   * no lo soporte (`success: false`). Dura ~25 s en WhatsApp (y marca el último mensaje
+   * como leído), 20 s en Messenger; se corta solo cuando llega la respuesta.
+   * https://docs.zernio.com/messages/send-typing-indicator
+   */
+  async sendTyping(input: { conversationId: string; accountId: string }): Promise<boolean> {
+    const res = await request<{ success?: boolean }>(
+      'POST',
+      `/inbox/conversations/${encodeURIComponent(input.conversationId)}/typing`,
+      { body: { accountId: input.accountId } },
+    );
+    return res?.success === true;
+  },
+
   // ---------- Comentarios (Instagram / Facebook) ----------
 
   /**
