@@ -122,7 +122,7 @@ export async function invokeAgent(
 /**
  * agentuse — con los tokens INLINE (no necesita el backfill). Separamos el input
  * cacheado del no cacheado para que el costo real sea calculable
- * (input*0.25/M + input_cached*0.025/M + output*2/M). Cada fila cuenta como un uso.
+ * (precios por modelo y fecha en dashboard-tilegra/lib/llmPricing.ts). Cada fila cuenta como un uso.
  */
 export async function recordAgentUse(
   input: {
