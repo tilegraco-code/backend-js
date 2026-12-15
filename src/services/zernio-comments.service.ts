@@ -65,7 +65,7 @@ function buildInstructions(input: { platform: string; postContent: string | null
       'Alguien comentó un video de TikTok. Tu respuesta se publica DEBAJO DEL COMENTARIO: la ve todo el mundo, no solo quien comentó.',
       `Máximo ${TIKTOK_COMMENT_MAX} caracteres, en una sola línea, tono cercano. Sin links, teléfonos ni emails.`,
       'Si la consulta necesita datos personales o más detalle, invitá a seguir por mensaje directo.',
-      'Si no tenés información para responder con seguridad, usá la herramienta transferir_conversacion en lugar de inventar.',
+      'Si no tenés información para responder con seguridad, usá la herramienta delegar_a_humano en lugar de inventar.',
     ];
     const bloques = [`[Reglas]\n${reglas.map((r) => `- ${r}`).join('\n')}`];
     if (input.postContent?.trim()) bloques.push(`[Video comentado]\nDescripción: ${input.postContent.trim().slice(0, 1500)}`);
@@ -77,7 +77,7 @@ function buildInstructions(input: { platform: string; postContent: string | null
     `Alguien comentó una publicación de ${red}. Tu respuesta le llega por MENSAJE PRIVADO (DM), no en los comentarios: ahí ya se le respondió en público que le escribimos por privado.`,
     'Es el primer mensaje de la conversación: saludá, respondé lo que comentó y, si corresponde, invitalo a seguir por este chat.',
     'Breve y en texto plano: sin links acortados ni formato. Si el comentario no pide nada (un emoji, un elogio), agradecé en una línea.',
-    'Si no tenés información para responder con seguridad, usá la herramienta transferir_conversacion en lugar de inventar.',
+    'Si no tenés información para responder con seguridad, usá la herramienta delegar_a_humano en lugar de inventar.',
   ];
   const bloques = [`[Reglas]\n${reglas.map((r) => `- ${r}`).join('\n')}`];
   const post = [input.postContent?.trim() ? `Texto: ${input.postContent.trim().slice(0, 1500)}` : null, input.permalink ? `Link: ${input.permalink}` : null]

@@ -7,6 +7,7 @@ import { supabase } from '../lib/supabase';
 import { outgoingMessageService } from './outgoing-message.service';
 import { forwardToN8n, N8nForwardPayload } from './n8n-forward';
 import { casesService } from './cases.service';
+import { routineRunsService } from './routine-runs.service';
 import { zernioApiService } from './zernio-api.service';
 
 // Messenger lo muestra 20 s y WhatsApp 25 s: se renueva antes de que se apague.
@@ -46,6 +47,11 @@ export type InvokeResponse = {
   response?: string | null;
   escalated?: boolean;
   escalation_reason?: string | null;
+  /** Quién delegó: 'buddy' (tool delegar_a_humano) o 'routine' (paso de una Rutina, fase 3). */
+  escalation_source?: 'buddy' | 'routine' | null;
+  /** Solo si delegó una Rutina: el run y el paso. Ver docs/rutinas-plan.md. */
+  routine_run_id?: number | null;
+  routine_node_key?: string | null;
   usage?: { input_tokens?: number; input_cached_tokens?: number; output_tokens?: number };
   skipped?: boolean;
 };
@@ -165,10 +171,19 @@ export async function runViaAgent(
   // Si el chat tiene un caso activo, su estado viaja en el contexto de CADA turno: el agente
   // siempre ve qué falta sin depender de acordarse de consultar. Si la consulta falla, el turno
   // sale igual sin el caso.
-  const activeCase = await casesService.getActive(clientId, payload.chat_id).catch((err) => {
-    log.error({ err, chatId: payload.chat_id }, 'no se pudo leer el caso activo del chat');
-    return null;
-  });
+  //
+  // Lo mismo con la rutina en curso (docs/rutinas-plan.md): el runtime la sigue desde el paso en
+  // que quedó. Si la consulta falla, el turno sale sin rutina (se atiende normal).
+  const [activeCase, activeRoutine] = await Promise.all([
+    casesService.getActive(clientId, payload.chat_id).catch((err) => {
+      log.error({ err, chatId: payload.chat_id }, 'no se pudo leer el caso activo del chat');
+      return null;
+    }),
+    routineRunsService.getActive(clientId, payload.chat_id).catch((err) => {
+      log.error({ err, chatId: payload.chat_id }, 'no se pudo leer la rutina activa del chat');
+      return null;
+    }),
+  ]);
   const stopTyping = payload.typing ? startTyping(payload.typing, log) : null;
   const result = await invokeAgent(
     {
@@ -179,10 +194,11 @@ export async function runViaAgent(
       channel,
       attachments: payload.attachments,
       responseDelaySeconds: payload.response_delay_seconds,
-      ...(activeCase || payload.instructions
+      ...(activeCase || activeRoutine || payload.instructions
         ? {
             extraContext: {
               ...(activeCase ? { case: activeCase } : {}),
+              ...(activeRoutine ? { routine: activeRoutine } : {}),
               ...(payload.instructions ? { instructions: payload.instructions } : {}),
             },
           }
@@ -212,7 +228,8 @@ export async function runViaAgent(
     log,
   );
 
-  // 4. Escalación (si el agente decidió pasar a humano) — reusa el /api/escalate del dashboard.
+  // 4. Delegar a un humano (lo decidió el Buddy o un paso de una Rutina) — reusa el
+  //    /api/escalate del dashboard, que apaga la IA en el chat, guarda el learning y avisa.
   if (result.escalated) {
     const dashboardUrl = process.env.DASHBOARD_URL;
     const internalKey = process.env.INTERNAL_API_KEY ?? '';
@@ -221,7 +238,13 @@ export async function runViaAgent(
         await fetch(`${dashboardUrl.replace(/\/$/, '')}/api/escalate`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'x-internal-key': internalKey },
-          body: JSON.stringify({ chat_id: payload.chat_id, reason: result.escalation_reason }),
+          body: JSON.stringify({
+            chat_id: payload.chat_id,
+            reason: result.escalation_reason,
+            source: result.escalation_source ?? 'buddy',
+            routine_run_id: result.routine_run_id ?? null,
+            routine_node_key: result.routine_node_key ?? null,
+          }),
         });
       } catch (e) {
         log.error({ err: e, agentId }, 'escalación falló');

@@ -6,6 +6,8 @@ import { composioService } from '../services/composio.service';
 import { refreshAgentRuntimeCache, dispatchToRuntime } from '../services/agent-runtime.service';
 import { casesService } from '../services/cases.service';
 import { appointmentConfigService } from '../services/appointment-config.service';
+import { routinesService } from '../services/routines.service';
+import { routineDefinitionSchema } from '../schemas/routine';
 import { supabase } from '../lib/supabase';
 
 const errorResponseSchema = z.object({ error: z.string() });
@@ -117,6 +119,11 @@ export async function agentsRoute(app: FastifyInstance): Promise<void> {
             // Argumentos fijos de las tools de Composio: { SLUG: { param: valor } } (ej. qué
             // planilla lee). El runtime los oculta del esquema del LLM y los inyecta al ejecutar.
             tool_args: z.record(z.string(), z.record(z.string(), z.unknown())),
+            // Rutinas prendidas y válidas del Buddy (vacío en un Coordinador: las corren sus
+            // ramas, que traen las suyas por este mismo endpoint). Ver docs/rutinas-plan.md.
+            routines: z.array(
+              z.object({ id: z.number(), name: z.string(), trigger: z.string(), definition: routineDefinitionSchema }),
+            ),
           }),
           502: errorResponseSchema,
         },
@@ -139,7 +146,7 @@ export async function agentsRoute(app: FastifyInstance): Promise<void> {
         const isRouter = agent_type === 'router';
         const isAppointments = (agent as { kind?: string } | null)?.kind === 'appointments';
 
-        const [system_message, tools, apiToolsRes, routesRes, case_types, tool_args, appointments] = await Promise.all([
+        const [system_message, tools, apiToolsRes, routesRes, case_types, tool_args, appointments, routines] = await Promise.all([
           isRouter
             ? agentSystemMessageService.buildRouterInstructions(agentId)
             : agentSystemMessageService.build(agentId),
@@ -166,6 +173,7 @@ export async function agentsRoute(app: FastifyInstance): Promise<void> {
             ? Promise.resolve({} as Record<string, Record<string, unknown>>)
             : composioService.getAgentToolArgs(agentId),
           isAppointments ? appointmentConfigService.forRuntime(agentId) : Promise.resolve(null),
+          isRouter ? Promise.resolve([]) : routinesService.forRuntime(agentId, request.log),
         ]);
 
         const api_tools = (apiToolsRes.data ?? []).map((t) => ({
@@ -223,6 +231,7 @@ export async function agentsRoute(app: FastifyInstance): Promise<void> {
           case_types,
           tool_args,
           appointments,
+          routines,
         };
       } catch (e) {
         return reply.status(502).send({ error: (e as Error)?.message ?? 'Error desconocido' });

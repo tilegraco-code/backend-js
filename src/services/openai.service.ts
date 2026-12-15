@@ -78,4 +78,43 @@ export const openaiService = {
     const text = res.choices[0]?.message?.content?.trim() ?? '';
     return text.slice(0, 600) || 'No se pudo generar un resumen del error.';
   },
+
+  /**
+   * ¿Con qué otras rutinas del Buddy se pisa este disparador? Devuelve los nombres de las que un
+   * mismo mensaje de un cliente podría activar a la vez. Ver docs/rutinas-plan.md: que se pisen
+   * es un error de armado y se avisa al guardar (no bloquea).
+   */
+  async findOverlappingTriggers(
+    target: { name: string; trigger: string },
+    others: { name: string; trigger: string }[],
+  ): Promise<string[]> {
+    if (!others.length) return [];
+    const lista = others.map((o) => `- "${o.name}": ${o.trigger}`).join('\n');
+    const res = await getClient().chat.completions.create({
+      model: 'gpt-5.4-mini',
+      reasoning_effort: 'none',
+      response_format: { type: 'json_object' },
+      messages: [
+        {
+          role: 'system',
+          content:
+            'Revisás las rutinas de un asistente de atención al cliente. Cada rutina arranca cuando ' +
+            'se cumple su disparador. Dos disparadores SE PISAN si un mismo mensaje realista de un ' +
+            'cliente podría cumplir los dos. No se pisan si solo hablan de temas parecidos pero un ' +
+            'mensaje concreto cae claramente en uno solo. ' +
+            'Respondé SOLO un JSON: {"se_pisa_con": ["nombre exacto", ...]} (lista vacía si ninguna).',
+        },
+        {
+          role: 'user',
+          content: `Rutina nueva "${target.name}": ${target.trigger}\n\nRutinas existentes:\n${lista}`,
+        },
+      ],
+    });
+    const raw = res.choices[0]?.message?.content ?? '{}';
+    const parsed = JSON.parse(raw) as { se_pisa_con?: unknown };
+    const known = new Set(others.map((o) => o.name));
+    return Array.isArray(parsed.se_pisa_con)
+      ? parsed.se_pisa_con.filter((n): n is string => typeof n === 'string' && known.has(n))
+      : [];
+  },
 };

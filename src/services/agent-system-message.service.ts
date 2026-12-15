@@ -32,9 +32,10 @@ const DIRECT_TOOLS_GUIDANCE =
   'pida, llamándolas directamente. Si una app no está conectada o te falta un dato, pediselo ' +
   'al usuario; no inventes datos ni sigas.';
 
+// "Delegar a un humano" por cuenta del Buddy (fuera de una Rutina). Ver docs/rutinas-plan.md.
 const TRANSFER_BLOCK =
-  'Si no sabes una respuesta podes hacerle preguntas al usuario, en el caso de aun asi ' +
-  'no poder responder usa la tool "transferir_conversacion" para relevarle la conversacion a un humano';
+  'Si no sabés una respuesta podés hacerle preguntas al usuario. Si aun así no podés ' +
+  'responder, usá la tool "delegar_a_humano" para pasarle la conversación a una persona del equipo.';
 
 // jsonb que puede ser string o string[] → texto.
 function asText(v: unknown): string {
@@ -141,7 +142,7 @@ export const agentSystemMessageService = {
       asText(props.estilo),
       '# Limites',
       asText(props.limits),
-      '#Transferir Conversiacion',
+      '# Delegar a un humano',
       TRANSFER_BLOCK,
     ].join('\n');
   },

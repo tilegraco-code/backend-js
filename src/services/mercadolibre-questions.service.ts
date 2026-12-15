@@ -121,7 +121,7 @@ function buildInstructions(input: {
     'Estás respondiendo una PREGUNTA PÚBLICA en una publicación de MercadoLibre. La respuesta la ven todos los compradores, no solo quien preguntó.',
     'Respondé en un solo mensaje, breve y directo (idealmente menos de 500 caracteres), en español neutro y amable.',
     'PROHIBIDO por MercadoLibre: links, teléfonos, emails, redes sociales, nombres de otros sitios, o invitar a comprar/hablar fuera de MercadoLibre. Una respuesta con eso es rechazada.',
-    'No inventes datos: basate en la información de la publicación y en tu conocimiento. Si no tenés la información para responder con seguridad, usá la herramienta transferir_conversacion en lugar de responder.',
+    'No inventes datos: basate en la información de la publicación y en tu conocimiento. Si no tenés la información para responder con seguridad, usá la herramienta delegar_a_humano en lugar de responder.',
     input.hasSignature
       ? 'No agregues saludo de despedida ni firma: se agrega automáticamente al final.'
       : 'No agregues firma.',
