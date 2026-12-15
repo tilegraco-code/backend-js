@@ -225,7 +225,15 @@ El Coordinador no tiene rutinas propias, pero cada Buddy que cuelga de él corre
   todavía no lo lee.
 - El proxy del dashboard hacia estas rutas va con el panel (Fase 5).
 
-### Fase 2: Delegar a un humano unificado — CÓDIGO HECHO (sin commitear ni deployar)
+### Fase 2: Delegar a un humano unificado — REEMPLAZADA (2026-12-14)
+> **Decisión del 2026-12-14: solo se delega a un humano a través de una Rutina.** El Buddy ya no
+> tiene ninguna tool para delegar (se borró `app/tools/escalate.py` y `_detect_escalation`); su
+> prompt dice que no puede pasar la conversación a una persona y que no lo ofrezca. En las
+> respuestas públicas (preguntas de MercadoLibre, comentarios de Instagram/Facebook/TikTok), donde
+> inventar es peor que no contestar, el Buddy contesta `SIN_RESPUESTA` y el código
+> (`src/services/no-answer.ts`) deja la pregunta o el comentario para una persona, como antes.
+> Lo que sigue describe la versión anterior, que llegó a estar en main.
+
 - agente-tilegra: la tool pasa a ser `delegar_a_humano` (`app/tools/escalate.py`). **Durante la
   transición el Buddy tiene las dos** (`delegar_a_humano` y `transferir_conversacion`, que hace
   lo mismo) y `_detect_escalation` reconoce los dos nombres. `/invoke` devuelve

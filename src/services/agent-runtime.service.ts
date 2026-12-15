@@ -47,7 +47,7 @@ export type InvokeResponse = {
   response?: string | null;
   escalated?: boolean;
   escalation_reason?: string | null;
-  /** Quién delegó: 'buddy' (tool delegar_a_humano) o 'routine' (paso de una Rutina, fase 3). */
+  /** Quién delegó: hoy solo 'routine' (paso "Delegar a un humano" de una Rutina); el Buddy solo no delega. */
   escalation_source?: 'buddy' | 'routine' | null;
   /** Solo si delegó una Rutina: el run y el paso. Ver docs/rutinas-plan.md. */
   routine_run_id?: number | null;
