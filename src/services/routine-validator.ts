@@ -6,7 +6,7 @@
 //
 // Los mensajes son para el dueño del negocio (los muestra el panel junto al paso, y el copiloto
 // se los dice en la charla): nombran el paso como se ve en pantalla, no por su id.
-import { OPS_WITHOUT_VALUE, type RoutineDefinition, type RoutineEdge, type RoutineNode } from '../schemas/routine';
+import { OPS_WITHOUT_VALUE, TEMPLATE_REF, type RoutineDefinition, type RoutineEdge, type RoutineNode } from '../schemas/routine';
 
 export type RoutineIssue = {
   path: (string | number)[];
@@ -32,7 +32,7 @@ export function describeNode(n: RoutineNode): string {
     case 'start':
       return '«Inicio»';
     case 'ask':
-      return `«Pedir dato: ${n.label}»`;
+      return `«Pedir dato: ${n.fields.map((f) => f.label).join(', ')}»`;
     case 'tool':
       return `«Usar herramienta (${n.composio_slug ?? n.save_as})»`;
     case 'condition':
@@ -157,12 +157,13 @@ export function validateRoutine(def: RoutineDefinition, opts: ValidateOptions = 
   // 6. Datos: nombres únicos y definidos antes de usarse ----------------------------------------
   const definedBy = new Map<string, string>(); // var → node id
   for (const n of byId.values()) {
-    const v = n.kind === 'ask' ? n.var : n.kind === 'tool' ? n.save_as : null;
-    if (!v) continue;
-    if (definedBy.has(v)) {
-      issues.push({ path: at(n.id), node_id: n.id, message: `El dato "${v}" ya lo guarda otro paso: usá otro nombre` });
-    } else {
-      definedBy.set(v, n.id);
+    const vars = n.kind === 'ask' ? n.fields.map((f) => f.var) : n.kind === 'tool' ? [n.save_as] : [];
+    for (const v of vars) {
+      if (definedBy.has(v)) {
+        issues.push({ path: at(n.id), node_id: n.id, message: `El dato "${v}" ya lo guarda otro paso: usá otro nombre` });
+      } else {
+        definedBy.set(v, n.id);
+      }
     }
   }
 
@@ -198,6 +199,26 @@ export function validateRoutine(def: RoutineDefinition, opts: ValidateOptions = 
     if (!needsValue && n.value !== undefined) fail(`${describeNode(n)} no lleva valor`);
     if (NUMERIC_OPS.has(n.op) && n.value !== undefined && typeof n.value !== 'number') {
       fail(`${describeNode(n)} compara mayor/menor: el valor tiene que ser un número`);
+    }
+  }
+
+  // Los {{dato}} de instrucciones y mensajes: tienen que juntarse en un paso ANTERIOR.
+  for (const n of byId.values()) {
+    const texts =
+      n.kind === 'tool' ? [n.instruction]
+      : n.kind === 'reply' ? [n.instruction]
+      : n.kind === 'handoff' ? [n.message, n.reason]
+      : n.kind === 'condition' && n.mode === 'question' ? [n.question]
+      : [];
+    const refs = new Set<string>();
+    for (const t of texts) for (const m of (t ?? '').matchAll(TEMPLATE_REF)) refs.add(m[1]);
+    for (const root of refs) {
+      const source = definedBy.get(root);
+      const fail = (message: string) => issues.push({ path: at(n.id), node_id: n.id, message });
+      if (!source) fail(`${describeNode(n)} usa {{${root}}}, pero ningún paso junta ese dato`);
+      else if (!ancestors(n.id).has(source)) {
+        fail(`${describeNode(n)} usa {{${root}}} antes de juntarlo: va después de ${describeNode(byId.get(source)!)}`);
+      }
     }
   }
 

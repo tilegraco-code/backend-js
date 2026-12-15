@@ -216,3 +216,44 @@ describe('routineInputSchema', () => {
     assert.equal(r.enabled, true);
   });
 });
+
+describe('varios datos por paso y {{dato}} en los textos', () => {
+  const contacto = (instruction: string, afterAsk = true) =>
+    routineDefinitionSchema.parse({
+      nodes: [
+        { id: 'inicio', kind: 'start' },
+        {
+          id: 'datos',
+          kind: 'ask',
+          fields: [
+            { var: 'nombre', label: 'Nombre' },
+            { var: 'email', label: 'Email', type: 'email' },
+          ],
+        },
+        { id: 'mail', kind: 'tool', composio_slug: 'GMAIL_SEND_EMAIL', instruction, save_as: 'envio' },
+        { id: 'fin', kind: 'handoff', message: 'Gracias {{nombre}}, te escribimos a {{email}}' },
+      ],
+      edges: afterAsk
+        ? [{ from: 'inicio', to: 'datos' }, { from: 'datos', to: 'mail' }, { from: 'mail', to: 'fin' }]
+        : [{ from: 'inicio', to: 'mail' }, { from: 'mail', to: 'datos' }, { from: 'datos', to: 'fin' }],
+    });
+
+  test('un paso junta varios datos y los textos los usan después', () => {
+    assert.deepEqual(messages(contacto('Mandame un mail con {{nombre}} y {{email}}')), []);
+  });
+
+  test('la forma vieja (un dato suelto) se pasa a fields', () => {
+    const d = cotizacion().nodes.find((n) => n.kind === 'ask');
+    assert.deepEqual(d && d.kind === 'ask' ? d.fields.map((f) => f.var) : [], ['producto']);
+  });
+
+  test('un {{dato}} que nadie junta, o que se junta después, es un error', () => {
+    assert.match(messages(contacto('Mandale a {{telefono}}')).join(' '), /usa \{\{telefono\}\}, pero ningún paso/);
+    assert.match(messages(contacto('Con {{nombre}}', false)).join(' '), /usa \{\{nombre\}\} antes de juntarlo/);
+  });
+
+  test('un paso sin datos no se guarda', () => {
+    const r = routineDefinitionSchema.safeParse({ nodes: [{ id: 'i', kind: 'start' }, { id: 'a', kind: 'ask', fields: [] }], edges: [] });
+    assert.equal(r.success, false);
+  });
+});

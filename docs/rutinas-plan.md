@@ -355,3 +355,15 @@ El Coordinador no tiene rutinas propias, pero cada Buddy que cuelga de él corre
    armado y se avisa al guardar.
 4. **Costo:** incluido, no se cobra aparte.
 5. **Plantillas:** no traen rutinas (van a desaparecer). El copiloto tiene que poder armarlas.
+
+## Cambios después del piloto (2026-12-14)
+- **"Pedir dato" con varios datos:** el nodo `ask` tiene `fields: [{var, label, type, hint?}]` (1 a 10).
+  El Buddy los pide juntos y después pide solo los que faltan. La forma vieja (un dato suelto en el
+  nodo) se sigue aceptando: el esquema la pasa a `fields`, y el runtime también la entiende (una
+  rutina a medias guarda la copia de cuando arrancó).
+- **Instrucción en "Usar herramienta":** `instruction` opcional ("mandame un mail a mí con
+  {{nombre}} y {{email}}"). El runtime la pasa al armar los argumentos, con los datos ya puestos.
+- **`{{dato}}` en los textos:** en la instrucción de la herramienta, en "Responder", en el mensaje y
+  el motivo de "Delegar" y en la pregunta de una condición. El validador exige que cada `{{dato}}`
+  se junte en un paso anterior. El editor muestra los datos de los pasos de arriba para sumarlos
+  con un toque, y el copiloto pregunta si nombra un dato que no existe.

@@ -25,16 +25,34 @@ export type RoutineNodeKind = (typeof ROUTINE_NODE_KINDS)[number];
 
 const startNode = z.object({ id: nodeId, kind: z.literal('start'), position });
 
-/** Pedir dato: la IA lo pregunta y lo extrae de la respuesta. */
-const askNode = z.object({
-  id: nodeId,
-  kind: z.literal('ask'),
-  position,
+/** Un dato de un paso "Pedir dato". */
+const askField = z.object({
   var: varName,
   label: text(100, 'El dato necesita un nombre'),
   type: z.enum(['text', 'number', 'date', 'email', 'phone', 'yes_no']).default('text'),
   hint: z.string().trim().max(300).optional(),
 });
+export type AskField = z.infer<typeof askField>;
+
+/**
+ * Pedir dato: la IA pide uno o varios datos juntos y los extrae de las respuestas; si el cliente
+ * da algunos, después pide solo los que faltan.
+ *
+ * Forma vieja (un solo dato con var/label/type/hint en el nodo): se acepta y se pasa a `fields`.
+ */
+const askNode = z.preprocess(
+  (raw) => {
+    if (!raw || typeof raw !== 'object' || 'fields' in raw || !('var' in raw)) return raw;
+    const { var: v, label, type, hint, ...rest } = raw as Record<string, unknown>;
+    return { ...rest, fields: [{ var: v, label, type, hint }] };
+  },
+  z.object({
+    id: nodeId,
+    kind: z.literal('ask'),
+    position,
+    fields: z.array(askField).min(1, 'Elegí al menos un dato para pedir').max(10, 'Máximo 10 datos por paso'),
+  }),
+);
 
 /**
  * Usar tool: la corre el código. Los argumentos los detecta la IA con lo que ya se habló; lo que
@@ -51,6 +69,8 @@ const toolNode = z
     position,
     tool_id: z.number().int().positive().optional(),
     composio_slug: z.string().regex(/^[A-Z0-9_]{1,100}$/, 'Acción de Composio inválida').optional(),
+    /** Cómo usarla ("mandame un mail con {{nombre}} y {{email}}"). Los {{dato}} son datos juntados antes. */
+    instruction: z.string().trim().max(1000).optional(),
     save_as: varName,
   })
   .refine((n) => (n.tool_id != null) !== (n.composio_slug != null), {
@@ -97,6 +117,9 @@ const handoffNode = z.object({
   message: z.string().trim().max(500).optional(),
   reason: z.string().trim().max(300).optional(),
 });
+
+/** `{{dato}}` o `{{dato.campo}}` dentro de un texto: lo reemplaza el runtime con lo juntado. */
+export const TEMPLATE_REF = /\{\{\s*([a-z][a-z0-9_]{0,49})((?:\.[A-Za-z0-9_]{1,50})*)\s*\}\}/g;
 
 export const routineNodeSchema = z.union([
   startNode,
