@@ -66,6 +66,8 @@ export async function appointmentsRoutes(app: FastifyInstance): Promise<void> {
           professional: z.string().min(1),
           start: z.string().min(1),
           patient: z.record(z.union([z.string(), z.number(), z.boolean(), z.null()])),
+          // Datos que juntó una Rutina y que la agenda no define.
+          extra: z.record(z.union([z.string(), z.number(), z.boolean(), z.null()])).optional(),
         }),
       },
     },
@@ -73,7 +75,7 @@ export async function appointmentsRoutes(app: FastifyInstance): Promise<void> {
       const b = request.body;
       try {
         const appointment = await appointmentsService.book(
-          { agentId: b.agent_id, chatId: b.chat_id, service: b.service, professional: b.professional, start: b.start, patient: b.patient },
+          { agentId: b.agent_id, chatId: b.chat_id, service: b.service, professional: b.professional, start: b.start, patient: b.patient, extra: b.extra },
           request.log,
         );
         return reply.status(201).send({ appointment });

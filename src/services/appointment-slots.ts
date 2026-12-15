@@ -112,3 +112,26 @@ export function computeSlots(opts: {
   }
   return out;
 }
+
+/**
+ * Como mucho `max` horarios por día, repartidos a lo largo del día. `partialDays`: los días con más
+ * horarios que los devueltos, para que el Buddy sepa que la lista de ese día no está completa.
+ */
+export function capPerDay(slots: Date[], max: number, tz: string): { slots: Date[]; partialDays: string[] } {
+  const byDay = new Map<string, Date[]>();
+  for (const s of slots) {
+    const day = localParts(s, tz).date;
+    byDay.set(day, [...(byDay.get(day) ?? []), s]);
+  }
+  const partialDays: string[] = [];
+  const out: Date[] = [];
+  for (const [day, list] of byDay) {
+    if (list.length <= max) {
+      out.push(...list);
+      continue;
+    }
+    partialDays.push(day);
+    for (let i = 0; i < max; i++) out.push(list[Math.floor((i * list.length) / max)]);
+  }
+  return { slots: out, partialDays };
+}

@@ -20,7 +20,7 @@ const varName = z
 const position = z.object({ x: z.number(), y: z.number() }).optional();
 const text = (max: number, empty: string) => z.string().trim().min(1, empty).max(max);
 
-export const ROUTINE_NODE_KINDS = ['start', 'ask', 'tool', 'condition', 'reply', 'handoff'] as const;
+export const ROUTINE_NODE_KINDS = ['start', 'ask', 'coverage', 'tool', 'condition', 'reply', 'handoff'] as const;
 export type RoutineNodeKind = (typeof ROUTINE_NODE_KINDS)[number];
 
 const startNode = z.object({ id: nodeId, kind: z.literal('start'), position });
@@ -55,10 +55,33 @@ const askNode = z.preprocess(
 );
 
 /**
+ * Pedir cobertura (Buddies de Turnos): obra social o prepaga, plan y número de afiliado. No lleva
+ * config: las coberturas que se aceptan salen de la Agenda, así se cargan en un solo lugar.
+ */
+const coverageNode = z.object({ id: nodeId, kind: z.literal('coverage'), position });
+/** Los datos que junta. Mismas claves que pide la reserva (patientFields en appointment-config.ts). */
+export const COVERAGE_VARS = ['cobertura', 'plan_cobertura', 'numero_afiliado'] as const;
+
+/**
+ * Herramientas de Turnos que puede usar un paso. Son las mismas que el Buddy usa en la charla
+ * (agente-tilegra/app/tools/appointments.py), sobre el Google Calendar de cada profesional.
+ */
+export const NATIVE_TOOLS = {
+  // Busca, ofrece opciones y espera a que el cliente elija: el resultado es el horario elegido.
+  buscar_turnos: 'Ofrecer horarios libres',
+  reservar_turno: 'Reservar turno',
+  mis_turnos: 'Ver sus turnos',
+  reprogramar_turno: 'Reprogramar turno',
+  cancelar_turno: 'Cancelar turno',
+  datos_guardados: 'Ver datos de la ficha',
+} as const;
+export type NativeTool = keyof typeof NATIVE_TOOLS;
+
+/**
  * Usar tool: la corre el código. Los argumentos los detecta la IA con lo que ya se habló; lo que
  * falte se lo pide al cliente antes de correrla. El resultado queda en `save_as`.
  *
- * La herramienta es UNA de dos: una propia del Buddy (`tool_id`, fila de `agent_tools`: TiendaNube,
+ * La herramienta es UNA de tres: una de Turnos (`native_tool`, ver NATIVE_TOOLS), una propia del Buddy (`tool_id`, fila de `agent_tools`: TiendaNube,
  * WooCommerce, API personalizada…) o una acción de Composio (`composio_slug`, de
  * `agentprops.mcp_toolkits`: Google Sheets, Gmail…), que no viven en `agent_tools`.
  */
@@ -69,11 +92,12 @@ const toolNode = z
     position,
     tool_id: z.number().int().positive().optional(),
     composio_slug: z.string().regex(/^[A-Z0-9_]{1,100}$/, 'Acción de Composio inválida').optional(),
+    native_tool: z.enum(Object.keys(NATIVE_TOOLS) as [NativeTool, ...NativeTool[]]).optional(),
     /** Cómo usarla ("mandame un mail con {{nombre}} y {{email}}"). Los {{dato}} son datos juntados antes. */
     instruction: z.string().trim().max(1000).optional(),
     save_as: varName,
   })
-  .refine((n) => (n.tool_id != null) !== (n.composio_slug != null), {
+  .refine((n) => [n.tool_id, n.composio_slug, n.native_tool].filter((x) => x != null).length === 1, {
     message: 'Elegí una herramienta',
     path: ['tool_id'],
   });
@@ -124,6 +148,7 @@ export const TEMPLATE_REF = /\{\{\s*([a-z][a-z0-9_]{0,49})((?:\.[A-Za-z0-9_]{1,5
 export const routineNodeSchema = z.union([
   startNode,
   askNode,
+  coverageNode,
   toolNode,
   ruleCondition,
   questionCondition,

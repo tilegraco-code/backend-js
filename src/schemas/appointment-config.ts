@@ -59,7 +59,7 @@ export const serviceSchema = z.object({
 export type Service = z.infer<typeof serviceSchema>;
 
 /** Datos del paciente que se piden siempre: el Buddy los necesita para reservar e identificar. */
-export const FIXED_PATIENT_KEYS = ['nombre', 'dni', 'cobertura', 'numero_afiliado'] as const;
+export const FIXED_PATIENT_KEYS = ['nombre', 'dni', 'cobertura', 'plan_cobertura', 'numero_afiliado'] as const;
 
 /**
  * Rubro de la agenda. Cambia el vocabulario (paciente / cliente) y los valores con que arranca;
@@ -186,8 +186,30 @@ export function patientFields(c: AppointmentConfig): DataField[] {
   const options = coverageOptions(c);
   // Solo particular → no hace falta preguntar.
   if (c.modules.coverage && c.coverage.insurers.length > 0) {
-    fixed.push({ key: 'cobertura', label: 'Cobertura (obra social o prepaga)', type: 'enum', options, required: true });
-    fixed.push({ key: 'numero_afiliado', label: 'Número de afiliado', type: 'string', required: false });
+    fixed.push({
+      key: 'cobertura',
+      label: 'Cobertura (obra social o prepaga)',
+      type: 'enum',
+      options,
+      required: true,
+      ...(c.coverage.accepts_private ? { hint: 'preguntala siempre: no asumas Particular si no lo dijo' } : {}),
+    });
+    // El plan va aparte: sin su lugar, «Accord 201» terminaba con 201 como número de afiliado.
+    fixed.push({
+      key: 'plan_cobertura',
+      label: 'Plan',
+      type: 'string',
+      required: false,
+      hint: 'el plan de la cobertura, si lo dice: en «OSDE 210», la cobertura es OSDE y el plan 210',
+    });
+    // Obligatorio salvo para Particular (ver evaluatePatient en services/patient-data.ts).
+    fixed.push({
+      key: 'numero_afiliado',
+      label: 'Número de afiliado',
+      type: 'string',
+      required: true,
+      hint: 'el de la credencial, no el plan; si solo dijo el plan, pedíselo. No hace falta si es Particular',
+    });
   }
   return [...fixed, ...c.patient_fields];
 }

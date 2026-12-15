@@ -112,6 +112,7 @@ export async function agentsRoute(app: FastifyInstance): Promise<void> {
                     type: z.string(),
                     required: z.boolean(),
                     options: z.array(z.string()).optional(),
+                    hint: z.string().optional(),
                   }),
                 ),
               })

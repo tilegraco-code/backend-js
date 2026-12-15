@@ -14,14 +14,16 @@ import { FastifyBaseLogger } from 'fastify';
 import { randomInt } from 'node:crypto';
 import { supabase } from '../lib/supabase';
 import { safeErr } from '../lib/safe-error';
-import { patientFields, type AppointmentConfig, type Professional, type Service } from '../schemas/appointment-config';
+import { FIXED_PATIENT_KEYS, patientFields, type AppointmentConfig, type Professional, type Service } from '../schemas/appointment-config';
 import { appointmentConfigService } from './appointment-config.service';
 import { clientRecordsService } from './client-records.service';
 import { fillFromRecord } from './client-records-logic';
-import { evaluateDataFields, type DataFieldsEvaluation } from './data-fields';
+import type { DataFieldsEvaluation } from './data-fields';
+import { cleanExtra, evaluatePatient, labelFromKey } from './patient-data';
 import { googleCalendarService } from './google-calendar.service';
 import {
   addDays,
+  capPerDay,
   computeSlots,
   formatLocal,
   localParts,
@@ -76,8 +78,11 @@ export type AppointmentView = {
 
 /** Días que se miran por búsqueda: alcanza para ofrecer opciones sin una lista eterna. */
 const SEARCH_DAYS = 7;
-/** Horarios que se devuelven por profesional: el modelo ofrece 2 o 3, no 40. */
-const MAX_SLOTS_PER_PROFESSIONAL = 12;
+/**
+ * Horarios por día y profesional. El tope es por DÍA: con uno para toda la semana, los primeros
+ * dos días se lo llevaban entero y el Buddy decía que en los demás no había lugar.
+ */
+const MAX_SLOTS_PER_DAY = 16;
 
 export const appointmentsService = {
   async search(input: {
@@ -90,7 +95,7 @@ export const appointmentsService = {
     duration_minutes: number;
     from: string;
     to: string;
-    options: { professional: string; professional_key: string; slots: { start: string; when: string }[] }[];
+    options: { professional: string; professional_key: string; partial_days: string[]; slots: { start: string; when: string }[] }[];
   }> {
     const { config, clientId } = await loadAgent(input.agentId);
     const service = findService(config, input.service);
@@ -105,10 +110,12 @@ export const appointmentsService = {
     const options = await Promise.all(
       pros.map(async (p) => {
         const slots = await freeSlots(clientId, config, p, service, fromDate, SEARCH_DAYS);
+        const shown = capPerDay(slots, MAX_SLOTS_PER_DAY, config.timezone);
         return {
           professional: p.label,
           professional_key: p.key,
-          slots: slots.slice(0, MAX_SLOTS_PER_PROFESSIONAL).map((s) => ({
+          partial_days: shown.partialDays,
+          slots: shown.slots.map((s) => ({
             start: toLocalIso(s, config.timezone),
             when: formatLocal(s, config.timezone),
           })),
@@ -126,6 +133,8 @@ export const appointmentsService = {
       professional: string;
       start: string;
       patient: Record<string, unknown>;
+      /** Datos que juntó una Rutina y que la agenda no define: se guardan sin validar. */
+      extra?: Record<string, unknown>;
     },
     log: FastifyBaseLogger,
   ): Promise<AppointmentView> {
@@ -143,14 +152,11 @@ export const appointmentsService = {
       });
       if (rec) Object.assign(patient, fillFromRecord(config, patient, rec));
     }
-    const ev = evaluateDataFields(patientFields(config), patient);
-    // El DNI es texto para el motor genérico; acá se exige que sea un DNI.
-    if (patient.dni != null && !/^\d{6,9}$/.test(normalizeDni(String(patient.dni)))) {
-      ev.invalid_data.push({ key: 'dni', label: 'DNI', message: 'Tiene que ser un número de DNI (7 u 8 cifras)' });
-    }
+    const ev = evaluatePatient(config, patient);
     if (ev.missing_data.length || ev.invalid_data.length) {
       throw new AppointmentError('missing_data', describePending(ev), ev);
     }
+    Object.assign(patient, cleanExtra(config, input.extra));
 
     const start = await assertFreeSlot(clientId, config, pro, service, input.start);
     const end = new Date(start.getTime() + service.duration_minutes * 60_000);
@@ -222,9 +228,12 @@ export const appointmentsService = {
       const values: Record<string, unknown> = { nombre: r.name, ...(r.dni ? { dni: r.dni } : {}), ...r.data };
       return {
         nombre: r.name,
-        datos: fields
-          .filter((f) => values[f.key] != null && String(values[f.key]).trim() !== '')
-          .map((f) => ({ key: f.key, label: f.label, value: String(values[f.key]) })),
+        datos: [
+          ...fields
+            .filter((f) => values[f.key] != null && String(values[f.key]).trim() !== '')
+            .map((f) => ({ key: f.key, label: f.label, value: String(values[f.key]) })),
+          ...extraOf(config, r.data).map(([key, v]) => ({ key, label: labelFromKey(key), value: String(v) })),
+        ],
         ultimo_turno: r.last_appointment_at ? formatLocal(new Date(r.last_appointment_at), config.timezone) : null,
       };
     });
@@ -452,9 +461,15 @@ function cleanPatient(config: AppointmentConfig, raw: Record<string, unknown>): 
 
 function describePending(ev: DataFieldsEvaluation): string {
   const parts: string[] = [];
-  if (ev.missing_data.length) parts.push('Faltan datos: ' + ev.missing_data.map((m) => `${m.label} (clave ${m.key}${m.options ? `, una de: ${m.options.join(', ')}` : ''})`).join('; ') + '.');
+  if (ev.missing_data.length) parts.push('Faltan datos: ' + ev.missing_data.map((m) => `${m.label} (clave ${m.key}${m.options ? `, una de: ${m.options.join(', ')}` : ''}${m.hint ? `; ${m.hint}` : ''})`).join('; ') + '.');
   if (ev.invalid_data.length) parts.push('Datos a corregir: ' + ev.invalid_data.map((m) => `${m.label}: ${m.message}`).join('; ') + '.');
   return parts.join(' ') + ' Pedíselos y volvé a llamar a reservar_turno.';
+}
+
+/** Los datos guardados que no son de la agenda (los juntó una Rutina). */
+function extraOf(config: AppointmentConfig, data: Record<string, unknown>): [string, unknown][] {
+  const known = new Set<string>([...FIXED_PATIENT_KEYS, ...patientFields(config).map((f) => f.key)]);
+  return Object.entries(data).filter(([k, v]) => !known.has(k) && v != null && String(v).trim() !== '');
 }
 
 function eventDescription(config: AppointmentConfig, code: string, patient: Record<string, unknown>): string {
@@ -462,6 +477,7 @@ function eventDescription(config: AppointmentConfig, code: string, patient: Reco
   for (const f of patientFields(config)) {
     if (patient[f.key] != null) lines.push(`${f.label}: ${String(patient[f.key])}`);
   }
+  for (const [key, value] of extraOf(config, patient)) lines.push(`${labelFromKey(key)}: ${String(value)}`);
   lines.push('', 'Turno reservado por el Buddy de Tilegra.');
   return lines.join('\n');
 }

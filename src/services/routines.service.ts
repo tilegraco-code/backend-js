@@ -7,15 +7,17 @@
 import { FastifyBaseLogger } from 'fastify';
 import { supabase } from '../lib/supabase';
 import {
+  NATIVE_TOOLS,
   routineDefinitionSchema,
   routineInputSchema,
   routinePatchSchema,
   type RoutineDefinition,
 } from '../schemas/routine';
-import { validateRoutine, type RoutineIssue } from './routine-validator';
+import { validateRoutine, type RoutineIssue, type ValidateOptions } from './routine-validator';
 import { openaiService } from './openai.service';
 import { refreshAgentRuntimeCache } from './agent-runtime.service';
 import { composioService } from './composio.service';
+import { appointmentConfigService } from './appointment-config.service';
 
 export type Routine = {
   id: number;
@@ -62,19 +64,32 @@ async function agentInfo(agentId: number): Promise<{ clientId: number; isCoordin
   return { clientId, isCoordinator: a.agent_type === 'router' || a.kind === 'coordinator' };
 }
 
+/** La agenda utilizable de un Buddy de Turnos, o null. Un Buddy que cambió de tipo la conserva, pero no cuenta. */
+async function agendaOf(agentId: number) {
+  const { data, error } = await supabase.from('agent').select('kind').eq('agent_id', agentId).maybeSingle();
+  if (error) throw error;
+  return data?.kind === 'appointments' ? appointmentConfigService.forRuntime(agentId) : null;
+}
+
 /**
  * Herramientas del Buddy hoy: un paso "Usar herramienta" solo puede usar esas. Las propias
- * (agent_tools habilitadas) y las acciones de Composio elegidas (agentprops.mcp_toolkits).
+ * (agent_tools habilitadas), las acciones de Composio elegidas (agentprops.mcp_toolkits) y, en un
+ * Buddy de Turnos con agenda, las de turnos.
  */
-async function enabledTools(agentId: number): Promise<{ toolIds: Set<number>; composioSlugs: Set<string> }> {
-  const [{ data, error }, mcp] = await Promise.all([
+async function enabledTools(agentId: number): Promise<Required<ValidateOptions>> {
+  const [{ data, error }, mcp, agenda] = await Promise.all([
     supabase.from('agent_tools').select('id').eq('agent_id', agentId).eq('enabled', true),
     composioService.getAgentMcpTools(agentId),
+    agendaOf(agentId),
   ]);
   if (error) throw error;
   return {
     toolIds: new Set((data ?? []).map((t) => t.id as number)),
     composioSlugs: new Set(Object.values(mcp).flat()),
+    nativeTools: new Set(
+      agenda ? Object.keys(NATIVE_TOOLS).filter((t) => t !== 'datos_guardados' || agenda.modules.records) : [],
+    ),
+    hasCoverage: Boolean(agenda?.patient_fields.some((f) => f.key === 'cobertura')),
   };
 }
 

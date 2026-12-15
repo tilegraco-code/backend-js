@@ -99,6 +99,7 @@ export const appointmentConfigService = {
         type: f.type,
         required: f.required,
         ...(f.options ? { options: f.options } : {}),
+        ...(f.hint ? { hint: f.hint } : {}),
       })),
     };
   },
@@ -116,5 +117,5 @@ export type RuntimeAppointments = {
   coverage: string[];
   accepts_documents: boolean;
   privacy_notice: string | null;
-  patient_fields: { key: string; label: string; type: string; required: boolean; options?: string[] }[];
+  patient_fields: { key: string; label: string; type: string; required: boolean; options?: string[]; hint?: string }[];
 };

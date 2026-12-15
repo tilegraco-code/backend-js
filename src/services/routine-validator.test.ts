@@ -257,3 +257,39 @@ describe('varios datos por paso y {{dato}} en los textos', () => {
     assert.equal(r.success, false);
   });
 });
+
+describe('turnos en una rutina', () => {
+  const turno = () =>
+    routineDefinitionSchema.parse({
+      nodes: [
+        { id: 'inicio', kind: 'start' },
+        { id: 'buscar', kind: 'tool', native_tool: 'buscar_turnos', save_as: 'horarios' },
+        { id: 'cobertura', kind: 'coverage' },
+        { id: 'reservar', kind: 'tool', native_tool: 'reservar_turno', save_as: 'turno' },
+        { id: 'fin', kind: 'reply', instruction: 'Confirmale el turno, con {{cobertura}} {{numero_afiliado}}' },
+      ],
+      edges: [
+        { from: 'inicio', to: 'buscar' },
+        { from: 'buscar', to: 'cobertura' },
+        { from: 'cobertura', to: 'reservar' },
+        { from: 'reservar', to: 'fin' },
+      ],
+    });
+  const nativeTools = new Set(['buscar_turnos', 'reservar_turno']);
+
+  test('vale con agenda y coberturas cargadas', () => {
+    assert.deepEqual(validateRoutine(turno(), { nativeTools, hasCoverage: true }), []);
+  });
+  test('sin coberturas en la Agenda lo dice', () => {
+    const r = validateRoutine(turno(), { nativeTools, hasCoverage: false });
+    assert.equal(r.length, 1);
+    assert.match(r[0].message, /cargalas en la tab Agenda/);
+  });
+  test('un Buddy que no es de Turnos no puede usar esas herramientas', () => {
+    assert.equal(validateRoutine(turno(), { nativeTools: new Set(), hasCoverage: true }).length, 2);
+  });
+  test('un paso usa una sola herramienta', () => {
+    const def = { nodes: [{ id: 'a', kind: 'start' }, { id: 'b', kind: 'tool', native_tool: 'buscar_turnos', tool_id: 1, save_as: 'x' }], edges: [] };
+    assert.equal(routineDefinitionSchema.safeParse(def).success, false);
+  });
+});

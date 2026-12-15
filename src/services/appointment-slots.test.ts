@@ -3,7 +3,7 @@
 // cerca, y que las horas sean las del consultorio y no las del servidor.
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { computeSlots, formatLocal, parseLocalDateTime, toLocalIso, zonedTimeToUtc } from './appointment-slots';
+import { capPerDay, computeSlots, formatLocal, parseLocalDateTime, toLocalIso, zonedTimeToUtc } from './appointment-slots';
 import { scheduleSchema } from '../schemas/appointment-config';
 
 const TZ = 'America/Argentina/Buenos_Aires';
@@ -57,4 +57,15 @@ describe('computeSlots', () => {
     assert.deepEqual(horas(computeSlots({ ...base, fromDate: '2026-12-13', days: 1 })), []);
     assert.deepEqual(horas(computeSlots({ ...base, days: 2, maxDaysAhead: 0 })).length, 4);
   });
+});
+
+test('capPerDay: el tope es por día, así que ningún día desaparece', () => {
+  const day = (d: string, n: number) => Array.from({ length: n }, (_, i) => zonedTimeToUtc(d, `${String(8 + i).padStart(2, '0')}:00`, TZ));
+  const r = capPerDay([...day('2026-12-16', 7), ...day('2026-12-17', 2), ...day('2026-12-21', 3)], 4, TZ);
+  assert.deepEqual(r.partialDays, ['2026-12-16']);
+  assert.deepEqual(horas(r.slots).map((h) => h.slice(0, 10)).filter((d) => d !== '2026-12-16'), [
+    '2026-12-17', '2026-12-17', '2026-12-21', '2026-12-21', '2026-12-21',
+  ]);
+  assert.equal(horas(r.slots)[0], '2026-12-16T08:00');
+  assert.equal(r.slots.length, 9);
 });

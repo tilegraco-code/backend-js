@@ -6,7 +6,7 @@
 //
 // Los mensajes son para el dueño del negocio (los muestra el panel junto al paso, y el copiloto
 // se los dice en la charla): nombran el paso como se ve en pantalla, no por su id.
-import { OPS_WITHOUT_VALUE, TEMPLATE_REF, type RoutineDefinition, type RoutineEdge, type RoutineNode } from '../schemas/routine';
+import { COVERAGE_VARS, NATIVE_TOOLS, OPS_WITHOUT_VALUE, TEMPLATE_REF, type RoutineDefinition, type RoutineEdge, type RoutineNode } from '../schemas/routine';
 
 export type RoutineIssue = {
   path: (string | number)[];
@@ -23,6 +23,10 @@ export type ValidateOptions = {
   toolIds?: Set<number>;
   /** Slugs de Composio elegidos para el Buddy (`agentprops.mcp_toolkits`). Mismo criterio. */
   composioSlugs?: Set<string>;
+  /** Herramientas de Turnos disponibles (vacío si no es un Buddy de Turnos con agenda). Mismo criterio. */
+  nativeTools?: Set<string>;
+  /** ¿La Agenda pide cobertura y tiene obras sociales cargadas? Lo necesita «Pedir cobertura». */
+  hasCoverage?: boolean;
 };
 
 const NUMERIC_OPS = new Set(['gt', 'gte', 'lt', 'lte']);
@@ -33,8 +37,10 @@ export function describeNode(n: RoutineNode): string {
       return '«Inicio»';
     case 'ask':
       return `«Pedir dato: ${n.fields.map((f) => f.label).join(', ')}»`;
+    case 'coverage':
+      return '«Pedir cobertura»';
     case 'tool':
-      return `«Usar herramienta (${n.composio_slug ?? n.save_as})»`;
+      return `«Usar herramienta (${n.native_tool ? NATIVE_TOOLS[n.native_tool] : (n.composio_slug ?? n.save_as)})»`;
     case 'condition':
       return n.mode === 'question' ? `«Condición: ${n.question}»` : `«Condición: ${n.var}»`;
     case 'reply':
@@ -111,6 +117,7 @@ export function validateRoutine(def: RoutineDefinition, opts: ValidateOptions = 
         if (edges.length !== 1 || plain.length !== 1) fail('El inicio tiene que tener exactamente una flecha al primer paso');
         break;
       case 'ask':
+      case 'coverage':
       case 'reply':
         if (edges.length !== plain.length) fail(`${name} no puede tener salidas sí/no ni "si falla"`);
         if (plain.length > 1) fail(`${name} tiene más de una salida: ¿cuál es el paso siguiente?`);
@@ -157,7 +164,7 @@ export function validateRoutine(def: RoutineDefinition, opts: ValidateOptions = 
   // 6. Datos: nombres únicos y definidos antes de usarse ----------------------------------------
   const definedBy = new Map<string, string>(); // var → node id
   for (const n of byId.values()) {
-    const vars = n.kind === 'ask' ? n.fields.map((f) => f.var) : n.kind === 'tool' ? [n.save_as] : [];
+    const vars = n.kind === 'ask' ? n.fields.map((f) => f.var) : n.kind === 'coverage' ? COVERAGE_VARS : n.kind === 'tool' ? [n.save_as] : [];
     for (const v of vars) {
       if (definedBy.has(v)) {
         issues.push({ path: at(n.id), node_id: n.id, message: `El dato "${v}" ya lo guarda otro paso: usá otro nombre` });
@@ -225,9 +232,17 @@ export function validateRoutine(def: RoutineDefinition, opts: ValidateOptions = 
   // 7. Herramientas del Buddy ---------------------------------------------------------------
   {
     for (const n of byId.values()) {
+      if (n.kind === 'coverage' && opts.hasCoverage === false) {
+        issues.push({
+          path: at(n.id),
+          node_id: n.id,
+          message: `${describeNode(n)} necesita las obras sociales que aceptás: cargalas en la tab Agenda`,
+        });
+      }
       if (n.kind !== 'tool') continue;
-      const missing =
-        n.tool_id != null
+      const missing = n.native_tool != null
+        ? opts.nativeTools !== undefined && !opts.nativeTools.has(n.native_tool)
+        : n.tool_id != null
           ? opts.toolIds !== undefined && !opts.toolIds.has(n.tool_id)
           : opts.composioSlugs !== undefined && !opts.composioSlugs.has(n.composio_slug!);
       if (missing) {
