@@ -18,6 +18,8 @@ import { openaiService } from './openai.service';
 import { refreshAgentRuntimeCache } from './agent-runtime.service';
 import { composioService } from './composio.service';
 import { appointmentConfigService } from './appointment-config.service';
+import { bookingTemplate, booksAppointments } from './booking-routine';
+import { isOperational } from '../schemas/appointment-config';
 
 export type Routine = {
   id: number;
@@ -64,11 +66,11 @@ async function agentInfo(agentId: number): Promise<{ clientId: number; isCoordin
   return { clientId, isCoordinator: a.agent_type === 'router' || a.kind === 'coordinator' };
 }
 
-/** La agenda utilizable de un Buddy de Turnos, o null. Un Buddy que cambió de tipo la conserva, pero no cuenta. */
+/** La agenda guardada de un Buddy de Turnos, o null. Un Buddy que cambió de tipo la conserva, pero no cuenta. */
 async function agendaOf(agentId: number) {
   const { data, error } = await supabase.from('agent').select('kind').eq('agent_id', agentId).maybeSingle();
   if (error) throw error;
-  return data?.kind === 'appointments' ? appointmentConfigService.forRuntime(agentId) : null;
+  return data?.kind === 'appointments' ? appointmentConfigService.get(agentId) : null;
 }
 
 /**
@@ -76,20 +78,23 @@ async function agendaOf(agentId: number) {
  * (agent_tools habilitadas), las acciones de Composio elegidas (agentprops.mcp_toolkits) y, en un
  * Buddy de Turnos con agenda, las de turnos.
  */
-async function enabledTools(agentId: number): Promise<Required<ValidateOptions>> {
-  const [{ data, error }, mcp, agenda] = await Promise.all([
+async function enabledTools(agentId: number, opts: { running?: boolean } = {}): Promise<Required<ValidateOptions>> {
+  const [{ data, error }, mcp, turnos] = await Promise.all([
     supabase.from('agent_tools').select('id').eq('agent_id', agentId).eq('enabled', true),
     composioService.getAgentMcpTools(agentId),
     agendaOf(agentId),
   ]);
   if (error) throw error;
+  // Al guardar alcanza con ser de Turnos (las prestaciones se cargan desde la misma rutina); para
+  // correr, la agenda ya tiene que poder dar turnos.
+  const agenda = turnos && (!opts.running || isOperational(turnos.config)) ? turnos : null;
   return {
     toolIds: new Set((data ?? []).map((t) => t.id as number)),
     composioSlugs: new Set(Object.values(mcp).flat()),
     nativeTools: new Set(
-      agenda ? Object.keys(NATIVE_TOOLS).filter((t) => t !== 'datos_guardados' || agenda.modules.records) : [],
+      agenda ? Object.keys(NATIVE_TOOLS).filter((t) => t !== 'datos_guardados' || agenda.config.modules.records) : [],
     ),
-    hasCoverage: Boolean(agenda?.patient_fields.some((f) => f.key === 'cobertura')),
+    hasCoverage: Boolean(agenda?.config.coverage.insurers.length),
   };
 }
 
@@ -189,6 +194,20 @@ export const routinesService = {
     return { ok: true, routine, warnings };
   },
 
+  /**
+   * Crea la rutina pre-armada para sacar turnos. `onlyIfNone`: al cargar la agenda por primera vez,
+   * para un Buddy que todavía no tiene ninguna rutina.
+   */
+  async createBooking(agentId: number, log: FastifyBaseLogger, opts: { onlyIfNone?: boolean } = {}): Promise<SaveResult> {
+    const agenda = await agendaOf(agentId);
+    if (!agenda) return { ok: false, status: 409, error: 'Este Buddy no es de Turnos.' };
+    const current = await this.list(agentId);
+    if (current.some((r) => booksAppointments(r.definition)) || (opts.onlyIfNone && current.length)) {
+      return { ok: false, status: 409, error: 'Este Buddy ya tiene una rutina para sacar turnos.' };
+    }
+    return this.create(agentId, bookingTemplate(agenda.config), log);
+  },
+
   /** Edita cualquier subconjunto de campos. Se mezcla con lo guardado y se valida entero. */
   async update(agentId: number, routineId: number, patch: unknown, log: FastifyBaseLogger): Promise<SaveResult> {
     const parsedPatch = routinePatchSchema.safeParse(patch);
@@ -284,7 +303,7 @@ export const routinesService = {
         .eq('enabled', true)
         .order('sort_order')
         .order('id'),
-      enabledTools(agentId),
+      enabledTools(agentId, { running: true }),
     ]);
     if (error) throw error;
 

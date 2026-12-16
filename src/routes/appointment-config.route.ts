@@ -1,6 +1,7 @@
 import { FastifyInstance } from 'fastify';
 import { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
+import { routinesService } from '../services/routines.service';
 import { appointmentConfigService } from '../services/appointment-config.service';
 import { safeErr } from '../lib/safe-error';
 
@@ -38,9 +39,18 @@ export async function appointmentConfigRoutes(app: FastifyInstance): Promise<voi
     },
     async (request, reply) => {
       try {
-        const result = await appointmentConfigService.save(request.params.agentId, request.body, request.log);
+        const { agentId } = request.params;
+        const before = await appointmentConfigService.get(agentId);
+        const result = await appointmentConfigService.save(agentId, request.body, request.log);
         if (!result.ok) {
           return reply.status(422).send({ error: result.issues[0]?.message ?? 'Agenda inválida', issues: result.issues });
+        }
+        // Agenda recién armada: el Buddy arranca con la rutina de turnos ya hecha. Es un extra: si
+        // falla, la agenda quedó guardada y la rutina se puede crear desde la tab Rutinas.
+        if (!before.config.professionals.length && result.config.professionals.length) {
+          await routinesService.createBooking(agentId, request.log, { onlyIfNone: true }).catch((err) => {
+            request.log.warn({ err: safeErr(err), agentId }, 'appointment-config: no se pudo crear la rutina de turnos');
+          });
         }
         return { ok: true, config: result.config };
       } catch (err) {

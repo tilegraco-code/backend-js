@@ -65,6 +65,27 @@ export async function routinesRoutes(app: FastifyInstance): Promise<void> {
     },
   );
 
+  // POST /api/agents/:agentId/routines/booking-template → crea la rutina pre-armada de Turnos.
+  r.post(
+    '/:agentId/routines/booking-template',
+    {
+      schema: {
+        tags: ['routines'],
+        summary: 'Crea la rutina pre-armada para sacar turnos',
+        security: [{ InternalToken: [] }],
+        params: agentParams,
+      },
+    },
+    async (request, reply) => {
+      try {
+        return send(reply, await routinesService.createBooking(request.params.agentId, request.log));
+      } catch (err) {
+        request.log.error({ err }, 'routines: alta de la pre-armada falló');
+        return reply.status(500).send({ error: 'No se pudo crear la rutina' });
+      }
+    },
+  );
+
   // PATCH /api/agents/:agentId/routines/:routineId → edita cualquier subconjunto de campos
   // (prender/apagar, renombrar, cambiar el disparador o el árbol entero).
   r.patch(

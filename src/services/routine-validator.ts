@@ -236,7 +236,7 @@ export function validateRoutine(def: RoutineDefinition, opts: ValidateOptions = 
         issues.push({
           path: at(n.id),
           node_id: n.id,
-          message: `${describeNode(n)} necesita las obras sociales que aceptás: cargalas en la tab Agenda`,
+          message: `${describeNode(n)} necesita las obras sociales que aceptás: cargalas en ese mismo paso`,
         });
       }
       if (n.kind !== 'tool') continue;

@@ -7,6 +7,7 @@ import { refreshAgentRuntimeCache, dispatchToRuntime } from '../services/agent-r
 import { casesService } from '../services/cases.service';
 import { appointmentConfigService } from '../services/appointment-config.service';
 import { routinesService } from '../services/routines.service';
+import { booksAppointments } from '../services/booking-routine';
 import { routineDefinitionSchema } from '../schemas/routine';
 import { supabase } from '../lib/supabase';
 
@@ -95,6 +96,7 @@ export async function agentsRoute(app: FastifyInstance): Promise<void> {
                 template: z.enum(['health', 'beauty', 'services']),
                 vocabulary: z.object({ client: z.string(), clients: z.string(), provider: z.string(), business: z.string() }),
                 identity: z.enum(['dni', 'chat']),
+                booked_by_routine: z.boolean(),
                 modules: z.object({ coverage: z.boolean(), documents: z.boolean(), privacy: z.boolean(), records: z.boolean() }),
                 sealed: z.boolean(),
                 timezone: z.string(),
@@ -231,7 +233,11 @@ export async function agentsRoute(app: FastifyInstance): Promise<void> {
           routes,
           case_types,
           tool_args,
-          appointments,
+          // Si la rutina que reserva no puede correr hoy (le falta una herramienta), reserva el Buddy.
+          appointments: appointments && {
+            ...appointments,
+            booked_by_routine: routines.some((r) => booksAppointments(r.definition)),
+          },
           routines,
         };
       } catch (e) {

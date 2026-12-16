@@ -19,6 +19,7 @@ import { appointmentConfigService } from './appointment-config.service';
 import { clientRecordsService } from './client-records.service';
 import { fillFromRecord } from './client-records-logic';
 import type { DataFieldsEvaluation } from './data-fields';
+import { withAskedData } from './booking-routine';
 import { cleanExtra, evaluatePatient, labelFromKey } from './patient-data';
 import { googleCalendarService } from './google-calendar.service';
 import {
@@ -135,10 +136,13 @@ export const appointmentsService = {
       patient: Record<string, unknown>;
       /** Datos que juntó una Rutina y que la agenda no define: se guardan sin validar. */
       extra?: Record<string, unknown>;
+      /** Reserva de una Rutina: las claves que juntó. Solo se exige y valida eso (más el nombre). */
+      asked?: string[];
     },
     log: FastifyBaseLogger,
   ): Promise<AppointmentView> {
-    const { config, clientId } = await loadAgent(input.agentId);
+    const { config: agenda, clientId } = await loadAgent(input.agentId);
+    const config = input.asked ? withAskedData(agenda, input.asked) : agenda;
     const service = findService(config, input.service);
     const pro = findProfessional(config, input.professional);
 
@@ -333,7 +337,7 @@ export const appointmentsService = {
 
 async function loadAgent(agentId: number): Promise<{ config: AppointmentConfig; clientId: number }> {
   const [{ has_config, config }, { data: agent }] = await Promise.all([
-    appointmentConfigService.get(agentId),
+    appointmentConfigService.effective(agentId),
     supabase.from('agent').select('kind, project:project_id(client_id)').eq('agent_id', agentId).maybeSingle(),
   ]);
   const project = (Array.isArray(agent?.project) ? agent?.project[0] : agent?.project) as { client_id?: number } | null;

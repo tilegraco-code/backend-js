@@ -283,7 +283,7 @@ describe('turnos en una rutina', () => {
   test('sin coberturas en la Agenda lo dice', () => {
     const r = validateRoutine(turno(), { nativeTools, hasCoverage: false });
     assert.equal(r.length, 1);
-    assert.match(r[0].message, /cargalas en la tab Agenda/);
+    assert.match(r[0].message, /cargalas en ese mismo paso/);
   });
   test('un Buddy que no es de Turnos no puede usar esas herramientas', () => {
     assert.equal(validateRoutine(turno(), { nativeTools: new Set(), hasCoverage: true }).length, 2);

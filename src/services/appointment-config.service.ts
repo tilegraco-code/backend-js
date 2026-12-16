@@ -11,7 +11,9 @@ import {
   VOCABULARY,
   type AppointmentConfig,
 } from '../schemas/appointment-config';
+import { routineDefinitionSchema } from '../schemas/routine';
 import { refreshAgentRuntimeCache } from './agent-runtime.service';
+import { applyBookingRoutines, booksAppointments } from './booking-routine';
 
 /** Agenda vacía para un Buddy que todavía no configuró nada. */
 export const EMPTY_APPOINTMENT_CONFIG: AppointmentConfig = appointmentConfigSchema.parse({
@@ -40,6 +42,23 @@ export const appointmentConfigService = {
     // vez de romper la pantalla (el dashboard lo va a volver a guardar entero).
     const parsed = appointmentConfigSchema.safeParse(data.config);
     return { has_config: true, config: parsed.success ? parsed.data : EMPTY_APPOINTMENT_CONFIG };
+  },
+
+  /**
+   * La agenda con la que se trabaja: si hay una rutina prendida que reserva, los datos que se piden
+   * salen de ella (ver booking-routine.ts). `get` devuelve lo guardado, para editarlo.
+   */
+  async effective(agentId: number): Promise<{ has_config: boolean; config: AppointmentConfig; booked_by_routine: boolean }> {
+    const [saved, { data, error }] = await Promise.all([
+      this.get(agentId),
+      supabase.from('agent_routines').select('definition').eq('agent_id', agentId).eq('enabled', true),
+    ]);
+    if (error) throw error;
+    const defs = (data ?? []).flatMap((r) => {
+      const parsed = routineDefinitionSchema.safeParse(r.definition);
+      return parsed.success ? [parsed.data] : [];
+    });
+    return { ...saved, config: applyBookingRoutines(saved.config, defs), booked_by_routine: defs.some(booksAppointments) };
   },
 
   async save(
@@ -73,12 +92,13 @@ export const appointmentConfigService = {
    * utilizable y el runtime no adjunta las tools de turnos.
    */
   async forRuntime(agentId: number): Promise<RuntimeAppointments | null> {
-    const { has_config, config } = await this.get(agentId);
+    const { has_config, config, booked_by_routine } = await this.effective(agentId);
     if (!has_config || !isOperational(config)) return null;
     return {
       template: config.template,
       vocabulary: VOCABULARY[config.template],
       identity: config.identity,
+      booked_by_routine,
       modules: config.modules,
       // Los archivos del chat se guardan sin que el modelo los lea (agente-tilegra/app/attachments.py).
       sealed: isSensitive(config),
@@ -109,6 +129,8 @@ export type RuntimeAppointments = {
   template: AppointmentConfig['template'];
   vocabulary: { client: string; clients: string; provider: string; business: string };
   identity: AppointmentConfig['identity'];
+  /** Hay una rutina que reserva: en la charla el Buddy no reserva ni pide datos. */
+  booked_by_routine: boolean;
   modules: AppointmentConfig['modules'];
   sealed: boolean;
   timezone: string;
