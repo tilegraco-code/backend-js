@@ -52,7 +52,7 @@ export const openaiService = {
   /**
    * Traduce un error técnico (de n8n / una tool) a una explicación breve en español
    * simple y accionable para el dueño de un negocio sin conocimiento técnico.
-   * gpt-5-mini (razonamiento) → sin `temperature` custom.
+   * gpt-5.4-mini (razonamiento) → sin `temperature` custom.
    */
   async summarizeError(raw: string, context?: string): Promise<string> {
     const userPrompt =
@@ -63,7 +63,7 @@ export const openaiService = {
       `internas. Devolvé SOLO la explicación.`;
 
     const res = await getClient().chat.completions.create({
-      model: 'gpt-5-mini',
+      model: 'gpt-5.4-mini',
       messages: [
         {
           role: 'system',
