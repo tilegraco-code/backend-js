@@ -292,10 +292,8 @@ select jsonb_build_object(
         and au.created_at >= (select ts from month_start)
         and au.created_at < p_to
     ),
-    'billable_inboxes', (
-      select count(*) from public.unipile_inboxes i
-      where i.client_id = p_client_id and i.provider is distinct from 'WEB'
-    )
+    -- Todos los inboxes incluyen créditos (ver usage_allowance_por_inbox.sql).
+    'billable_inboxes', public.client_included_inboxes(p_client_id)
   )
 );
 $$;

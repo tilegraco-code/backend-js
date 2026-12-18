@@ -1,7 +1,7 @@
 import type { FastifyBaseLogger } from 'fastify';
 import { supabase } from '../lib/supabase';
 
-/** Usos incluidos por cada inbox NO-WEB del cliente. */
+/** Usos incluidos por cada inbox del cliente (cualquier canal, WEB incluida). */
 const INCLUDED_USES_PER_INBOX = Number(process.env.USAGE_INCLUDED_PER_INBOX ?? 1750);
 /** Precio en ARS por cada uso por encima del allowance. */
 const PRICE_PER_USE_ARS = Number(process.env.USAGE_PRICE_PER_USE_ARS ?? 34);
@@ -62,12 +62,17 @@ export function previousCalendarMonth(ref: Date = new Date()): {
   return { period, from, to };
 }
 
-/** client_id → cantidad de inboxes NO-WEB (allowance base). */
+/**
+ * client_id → inboxes que suman créditos: max(inbox_quota, conectados no
+ * suspendidos), ver `client_included_inboxes`. Si la consulta falla se corta el
+ * batch: seguir con un mapa vacío dejaba a todos con 0 incluidos y les cobraba
+ * cada uso como excedente.
+ */
 async function getInboxAllowance(log: FastifyBaseLogger): Promise<Map<number, number>> {
   const { data, error } = await supabase.rpc('client_inbox_allowance');
   if (error) {
     log.error({ err: error }, 'client_inbox_allowance rpc error');
-    return new Map();
+    throw new Error('usage-billing: no se pudo calcular los créditos incluidos');
   }
   const map = new Map<number, number>();
   for (const row of (data ?? []) as { client_id: number; inbox_count: number }[]) {
@@ -88,7 +93,7 @@ async function getUsageCounts(
   });
   if (error) {
     log.error({ err: error }, 'usage_counts_in_range rpc error');
-    return new Map();
+    throw new Error('usage-billing: no se pudo contar los usos');
   }
   const map = new Map<number, number>();
   for (const row of (data ?? []) as { client_id: number; uses: number }[]) {

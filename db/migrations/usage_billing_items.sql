@@ -67,6 +67,7 @@ language sql stable security invoker set search_path = '' as $$
   group by p.client_id
 $$;
 
+-- REEMPLAZADA por usage_allowance_por_inbox.sql (todos los inboxes suman).
 -- Inboxes NO-WEB por cliente (allowance base). El inbox de websnippet
 -- (provider='WEB') no aporta allowance. No depende del link inbox→workflow.
 create or replace function public.client_inbox_allowance()

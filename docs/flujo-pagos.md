@@ -8,7 +8,7 @@ Documento de referencia del sistema de cobros: suscripción base con **MercadoPa
 >
 > base_plan          = precio_por_inbox(tier) × inbox_quota
 > documentos_pending = Σ páginas facturables × $100 ARS   (10 páginas gratis por cliente)
-> uso_pending        = Σ usos excedentes × $34 ARS        (1750 usos incluidos por inbox no-WEB)
+> uso_pending        = Σ usos excedentes × $34 ARS        (1750 usos incluidos por inbox)
 > ```
 
 ---
@@ -95,19 +95,20 @@ Código: `lib/billing/documentBilling.ts`.
 
 Cobro medido por **interacciones humano/IA** (`agentuse`) por encima del incluido.
 
-- **Incluido:** `1750` usos **por inbox no-WEB** del cliente (viene de `plan.included_credits`, configurable).
+- **Incluido:** `1750` usos **por inbox** del cliente, cualquier canal (WEB y MercadoLibre incluidos).
 - **Precio excedente:** `PRICE_PER_USE_ARS = 34` ARS por uso.
 - **Reset:** mensual (mes calendario — **Opción A**).
 
 ### Fórmula (por cliente)
 ```
-allowance     = (inboxes del cliente con provider != 'WEB') × 1750
+allowance     = max(client.inbox_quota, inboxes conectados no suspendidos) × 1750
 total_uses    = filas de agentuse del cliente en el mes calendario
 billable_uses = max(0, total_uses − allowance)
 amount_ars    = billable_uses × 34
 ```
 
-- El inbox de **websnippet** (`provider = 'WEB'`) **NO aporta** allowance, pero **sus usos SÍ cuentan**.
+- **Todos los inboxes suman** 1750, también la web y MercadoLibre. Se toma `inbox_quota` (lo que paga) y no sólo lo conectado el día 1: antes MercadoLibre (que no vive en `unipile_inboxes`) o un inbox desconectado justo ese día dejaban al cliente con 0 incluidos y se le cobraba todo (Chipotek nov-2026, Mundo Mayorista oct-2026). Función SQL `client_included_inboxes` (migración `usage_allowance_por_inbox.sql`), la misma en el cron, el dashboard y el reporte semanal.
+- Los usos de `test` (editor) **sí cuentan**: también gastan OpenAI.
 - Alcance **por cliente** (pool): con multi-agente se suman los usos de todos los agentes y las allowances de todos los inboxes; un solo cobro. Como hoy hay 1 agente por proyecto/cliente, equivale a "por agente".
 
 ### Piezas
