@@ -87,7 +87,7 @@ Código: `lib/billing/documentBilling.ts`.
 1. Se procesa un documento → `createDocumentBillingItem()` calcula páginas gratis vs facturables, inserta una fila en `document_billing_items` con `status='pending'` (o `'free'` si entra en las 10 gratis).
 2. Si hay páginas facturables → llama a `syncPreapprovalAmount()` → el monto del preapproval sube.
 3. `getPendingDocAmount()` suma los items `pending` de ese cliente (lo lee `syncAmount`).
-4. Al cobrarse el ciclo, el webhook llama `markBatchAsPaid()` → los items pasan a `paid`.
+4. Al cobrarse el ciclo, el webhook llama `markBatchAsPaid()` → los items pasan a `paid`, **sólo si el monto cobrado cubre base + ese cargo** (`lib/billing/coveredAddOns.ts` del dashboard).
 
 ---
 
@@ -126,7 +126,7 @@ amount_ars    = billable_uses × 34
 1. **Día 1** → el cron calcula el excedente del **mes que cerró** por cliente y escribe `usage_billing_items` con `status='pending'` (o `'free'` si no hubo excedente).
 2. Para cada cliente con excedente → `POST /api/billing/sync-preapproval` en el dashboard → `syncPreapprovalAmount()` sube el monto del preapproval.
 3. El excedente se cobra en la **próxima `next_payment_date`** del cliente (Opción A: puede caer a mitad de mes → hay un pequeño desfase esperado entre el mes contado y la fecha de cobro).
-4. El webhook marca el uso como `paid` y vuelve el preapproval al monto base.
+4. El webhook marca el uso como `paid` **sólo si el monto aprobado alcanza para base + lo pendiente** (`lib/billing/coveredAddOns.ts`). Si MP cobró sólo la base (el sync al preapproval falló o no había tomado), el cargo queda `pending` y el resync lo suma al ciclo siguiente. Antes se marcaba todo pagado ante cualquier cobro aprobado: el excedente de oct-2026 de Mundo Mayorista quedó "pagado" sin haberse cobrado.
 
 **Idempotencia:** unique `(client_id, billing_period)`; el cron no pisa items ya `paid`.
 
