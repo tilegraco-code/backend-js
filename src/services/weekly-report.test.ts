@@ -175,3 +175,34 @@ test('casos: sin casos habilitados ni casos en la semana no aparecen', () => {
   m.totals.cases_opened = 1;
   assert.equal(showCases(m), true);
 });
+
+test('renderWeeklyReport: la barra de usos se pinta por canal con los colores del dashboard', () => {
+  const m = emptyMetrics();
+  m.totals.conversations = 5;
+  m.usage = {
+    month_start: '2026-12-01T03:00:00+00:00',
+    uses: 1691,
+    billable_inboxes: 2,
+    by_channel: [
+      { channel: 'web', uses: 1496 },
+      { channel: 'test', uses: 159 },
+      { channel: 'whatsapp', uses: 36 },
+    ],
+  };
+  const { html } = renderWeeklyReport({
+    company: 'Delirante',
+    weekStart: '2026-12-14',
+    current: m,
+    previous: emptyMetrics(),
+    includedUsesPerInbox: 1750,
+    unsubscribeUrl: null,
+  });
+  assert.match(html, /1\.691 de 3\.500 incluidos/);
+  // Orden de apilado fijo: WhatsApp, Web, Pruebas, cada uno con su color.
+  const wa = html.indexOf('background-color:#257de0');
+  const web = html.indexOf('background-color:#f47230');
+  const tst = html.indexOf('background-color:#a3a3a3');
+  assert.ok(wa > 0 && web > wa && tst > web, 'segmentos en orden WhatsApp → Web → Pruebas');
+  assert.match(html, /Web <strong[^>]*>1\.496<\/strong>/);
+  assert.match(html, /también las pruebas en el editor/);
+});

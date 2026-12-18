@@ -2,6 +2,7 @@
 // devuelve weekly_report_metrics() (ver db/migrations/weekly_reports.sql) y arman
 // el asunto y el HTML. Sin LLM: todo lo que dice el mail sale de un conteo.
 import { APP_URL, BRAND_GREEN, escapeHtml, layout } from './email.service';
+import { channelColor, channelLabel, compareChannels } from '../lib/usage-channels';
 
 export type WeeklyTotals = {
   conversations: number;
@@ -53,7 +54,13 @@ export type WeeklyMetrics = {
   comments: { platform: string; received: number; replied: number; needs_human: number }[];
   pending: { human_chats: number; ml_questions: number };
   inboxes: WeeklyInbox[];
-  usage: { month_start: string; uses: number; billable_inboxes: number };
+  usage: {
+    month_start: string;
+    uses: number;
+    billable_inboxes: number;
+    /** Usos del mes por agentuse.channel (suma = uses). Opcional: reportes viejos no lo traen. */
+    by_channel?: { channel: string; uses: number }[];
+  };
 };
 
 export type WeeklyReportInput = {
@@ -364,13 +371,41 @@ function usageSection(m: WeeklyMetrics, weekStart: string, includedPerInbox: num
   if (included === 0) return '';
   const pct = Math.round((m.usage.uses / included) * 100);
   const bar = Math.min(100, pct);
+  const over = m.usage.uses > included;
+
+  // Un segmento por canal, con el mismo color que en los gráficos del dashboard.
+  // Si se pasó del incluido la barra se llena y los segmentos se reparten el total.
+  const channels = (m.usage.by_channel ?? [])
+    .filter((c) => c.uses > 0)
+    .sort((a, b) => compareChannels(a.channel, b.channel));
+  const scale = over ? m.usage.uses : included;
+  const cell = (width: number, color: string) =>
+    `<td width="${width.toFixed(2)}%" style="background-color:${color};height:8px;font-size:0;line-height:0;">&nbsp;</td>`;
+  const segments = channels.length
+    ? channels.map((c) => cell((c.uses / scale) * 100, channelColor(c.channel))).join('')
+    : cell(bar, over ? '#c0392b' : BRAND_GREEN);
+  const rest = bar < 100 ? `<td style="font-size:0;line-height:0;">&nbsp;</td>` : '';
+
+  const legend = channels.length
+    ? `<p style="margin:8px 0 0;font-size:12px;line-height:1.8;color:#555555;">${channels
+        .map(
+          (c) =>
+            `<span style="white-space:nowrap;margin-right:12px;"><span style="display:inline-block;width:8px;height:8px;border-radius:2px;background-color:${channelColor(c.channel)};margin-right:4px;"></span>${escapeHtml(channelLabel(c.channel))} <strong style="color:#111111;">${n(c.uses)}</strong></span>`,
+        )
+        .join('')}</p>`
+    : '';
+
   return (
     H3(`Usos de ${usageMonthName(weekStart)}`) +
     P(`${n(m.usage.uses)} de ${n(included)} incluidos en tu plan (${n(pct)}%).`) +
-    `<table width="100%" cellpadding="0" cellspacing="0" style="background-color:#eeeeee;border-radius:4px;height:8px;"><tr>
-  <td width="${bar}%" style="background-color:${pct > 100 ? '#c0392b' : BRAND_GREEN};border-radius:4px;height:8px;font-size:0;line-height:0;">&nbsp;</td>
-  ${bar < 100 ? `<td style="font-size:0;line-height:0;">&nbsp;</td>` : ''}
-</tr></table>`
+    `<table width="100%" cellpadding="0" cellspacing="0" style="background-color:#eeeeee;border-radius:4px;height:8px;overflow:hidden;"><tr>
+  ${segments}
+  ${rest}
+</tr></table>` +
+    legend +
+    (channels.some((c) => c.channel === 'test')
+      ? SMALL('Todos los canales consumen créditos, también las pruebas en el editor.')
+      : '')
   );
 }
 
