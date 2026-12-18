@@ -47,19 +47,36 @@ export function computeOverage(
 }
 
 /**
- * Devuelve el período de facturación (mes calendario) inmediatamente anterior a
- * `ref` y su rango [from, to) en UTC. En el cron del día 1 esto es "el mes que
- * acaba de cerrar". `period` tiene formato 'YYYY-MM'.
+ * Argentina es UTC-3 todo el año (sin horario de verano). El mes se corta en hora
+ * AR, igual que la página de Uso, Facturación y el reporte semanal: antes se cortaba
+ * en UTC y lo de las 21 a las 24 h del último día se facturaba en el mes siguiente.
+ */
+const AR_OFFSET_HOURS = 3;
+
+/** Rango [from, to) de un mes calendario en hora AR. `month` es 1-12. */
+export function calendarMonthRangeAR(year: number, month: number): {
+  period: string;
+  from: Date;
+  to: Date;
+} {
+  const from = new Date(Date.UTC(year, month - 1, 1, AR_OFFSET_HOURS));
+  const to = new Date(Date.UTC(year, month, 1, AR_OFFSET_HOURS));
+  return { period: `${year}-${String(month).padStart(2, '0')}`, from, to };
+}
+
+/**
+ * Devuelve el período de facturación (mes calendario, hora AR) inmediatamente
+ * anterior a `ref`. En el cron del día 1 esto es "el mes que acaba de cerrar".
+ * `period` tiene formato 'YYYY-MM'.
  */
 export function previousCalendarMonth(ref: Date = new Date()): {
   period: string;
   from: Date;
   to: Date;
 } {
-  const to = new Date(Date.UTC(ref.getUTCFullYear(), ref.getUTCMonth(), 1));
-  const from = new Date(Date.UTC(ref.getUTCFullYear(), ref.getUTCMonth() - 1, 1));
-  const period = `${from.getUTCFullYear()}-${String(from.getUTCMonth() + 1).padStart(2, '0')}`;
-  return { period, from, to };
+  const ar = new Date(ref.getTime() - AR_OFFSET_HOURS * 60 * 60 * 1000);
+  const prev = new Date(Date.UTC(ar.getUTCFullYear(), ar.getUTCMonth() - 1, 1));
+  return calendarMonthRangeAR(prev.getUTCFullYear(), prev.getUTCMonth() + 1);
 }
 
 /**
@@ -267,4 +284,5 @@ export const usageBillingService = {
   runBatch: runUsageBillingBatch,
   computeOverage,
   previousCalendarMonth,
+  calendarMonthRangeAR,
 };

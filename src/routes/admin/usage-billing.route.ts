@@ -1,7 +1,7 @@
 import { FastifyInstance } from 'fastify';
 import { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
-import { runUsageBillingBatch } from '../../services/usage-billing.service';
+import { calendarMonthRangeAR, runUsageBillingBatch } from '../../services/usage-billing.service';
 
 const bodySchema = z
   .object({
@@ -28,9 +28,7 @@ const runResponseSchema = z.object({
 
 function rangeFromPeriod(period: string): { period: string; from: Date; to: Date } {
   const [y, m] = period.split('-').map(Number);
-  const from = new Date(Date.UTC(y, m - 1, 1));
-  const to = new Date(Date.UTC(y, m, 1));
-  return { period, from, to };
+  return calendarMonthRangeAR(y, m);
 }
 
 export async function adminUsageBillingRoute(app: FastifyInstance): Promise<void> {
