@@ -14,14 +14,19 @@ function tokenVariants(tok: string): string[] {
   return v;
 }
 
+// Conectores: "tazas de café" tiene que encontrar "Taza Café Espresso".
+const STOPWORDS = new Set(['de', 'del', 'la', 'las', 'el', 'los', 'un', 'una', 'unos', 'unas', 'en', 'con', 'para', 'por', 'al']);
+
 // Filtro por tokens: sin acentos, tolerante a plural. Matchea si TODAS las
-// palabras de la query aparecen (alguna de sus variantes) en el texto del item.
+// palabras de la query (sin contar conectores) aparecen (alguna de sus variantes) en el texto del item.
 export function filterByQuery<T>(items: T[], query?: string): T[] {
   if (!query || !query.trim()) return items;
-  const tokens = normalizeText(query)
+  const words = normalizeText(query)
     .split(/\s+/)
     .filter((t) => t.length >= 2);
-  if (tokens.length === 0) return items;
+  if (words.length === 0) return items;
+  const meaningful = words.filter((t) => !STOPWORDS.has(t));
+  const tokens = meaningful.length ? meaningful : words;
 
   return items.filter((it) => {
     const text = normalizeText(JSON.stringify(it));

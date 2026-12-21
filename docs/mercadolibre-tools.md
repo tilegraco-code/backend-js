@@ -8,7 +8,7 @@ tener una cuenta de ML conectada, esté o no activo el canal de DMs o preguntas.
 
 | Acción (`config.actions`) | Endpoint backend-js | API de ML |
 |---|---|---|
-| `search_products` | `GET /api/mercadolibre/tools/products?query=` | `/users/{id}/items/search?status=active&q=` + multiget `/items?ids=` |
+| `search_products` | `GET /api/mercadolibre/tools/products?query=` | `/users/{id}/items/search?status=active&q=` + `/items/bulk?ids=` (reemplaza al multiget `/items?ids=`, dado de baja por ML) |
 | `get_product_detail` | `GET /api/mercadolibre/tools/product?item_id=` | `/items/{id}` + `/items/{id}/description` |
 | `get_stock` | `GET /api/mercadolibre/tools/stock?item_id=` | `/items/{id}` (`variations[].available_quantity`) |
 | `get_shipping_cost` | `GET /api/mercadolibre/tools/shipping-cost?item_id=&zip_code=` | `/items/{id}/shipping_options?zip_code=` |

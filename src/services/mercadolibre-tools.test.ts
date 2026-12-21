@@ -150,3 +150,13 @@ test('shapePaymentMethods: agrupa por tipo y saca los inactivos', () => {
     { type: 'Efectivo (pago en puntos de cobranza)', methods: ['Rapipago'] },
   ]);
 });
+
+test('shapeShippingOptions: sin nombre usa domicilio o sucursal', () => {
+  const s = shapeShippingOptions(item, '1414', {
+    options: [
+      { name: '', cost: 0, shipping_option_type: 'address' },
+      { name: '', cost: 9490, shipping_option_type: 'agency' },
+    ],
+  });
+  assert.deepEqual(s.options.map((o) => o.name), ['Envío a domicilio', 'Retiro en sucursal o punto de entrega']);
+});

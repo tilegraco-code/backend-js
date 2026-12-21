@@ -44,6 +44,11 @@ const LOGISTIC: Record<string, string> = {
   not_specified: 'a coordinar con el vendedor',
 };
 
+const SHIPPING_OPTION: Record<string, string> = {
+  address: 'Envío a domicilio',
+  agency: 'Retiro en sucursal o punto de entrega',
+};
+
 const ORDER_STATUS: Record<string, string> = {
   confirmed: 'Confirmada, esperando el pago',
   payment_required: 'Esperando el pago',
@@ -238,7 +243,8 @@ export function shapeShippingOptions(
   const options = (raw.options ?? []).map((o) => {
     const eta = o.estimated_delivery_time;
     return {
-      name: o.name ?? o.display ?? 'Envío',
+      // `name` suele venir vacío; `display` no sirve ("always", "recommended").
+      name: o.name?.trim() || label(SHIPPING_OPTION, o.shipping_option_type) || 'Envío',
       cost: o.cost ?? null,
       ...(o.list_cost != null && o.cost != null && o.list_cost > o.cost ? { list_cost: o.list_cost } : {}),
       free: o.cost === 0,

@@ -7,7 +7,7 @@ import type {
   MercadolibreItem,
   MercadolibreItemSearch,
   MercadolibreMessage,
-  MercadolibreMultigetEntry,
+  MercadolibreBulkEntry,
   MercadolibreOrder,
   MercadolibrePack,
   MercadolibrePaymentMethod,
@@ -250,11 +250,19 @@ export const mercadolibreApiService = {
     return get<MercadolibreItemSearch>(`/users/${sellerId}/items/search?${params}`, token);
   },
 
-  /** Multiget de publicaciones (ML acepta hasta 20 ids por llamada). */
-  async fetchItems(ids: string[], token: string): Promise<MercadolibreMultigetEntry[]> {
+  /**
+   * Varias publicaciones en una llamada (hasta 20 ids). Reemplaza a `/items?ids=`, que ML
+   * dio de baja (403 "Resource deprecated"; fecha límite de migración 25/10/2026).
+   */
+  async fetchItems(ids: string[], token: string): Promise<MercadolibreBulkEntry[]> {
     if (ids.length === 0) return [];
     const params = new URLSearchParams({ ids: ids.slice(0, 20).join(',') });
-    return get<MercadolibreMultigetEntry[]>(`/items?${params}`, token);
+    const entries = await get<MercadolibreBulkEntry[]>(`/items/bulk?${params}`, token);
+    // Sin esto, otro cambio de formato de ML se leería como "la tienda no tiene productos".
+    if (!Array.isArray(entries) || entries.some((e) => typeof e?.status_code !== 'number')) {
+      throw new Error('MercadoLibre /items/bulk respondió en un formato inesperado');
+    }
+    return entries;
   },
 
   /** Costo y plazo de envío de una publicación a un código postal. */

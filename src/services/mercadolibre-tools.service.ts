@@ -127,7 +127,7 @@ export const mercadolibreToolsService = {
     const batches = await mapLimit(chunk(ids, 20), 3, (b) => mercadolibreApiService.fetchItems(b, token));
     return batches
       .flat()
-      .filter((e) => e.code === 200 && e.body && isSellable(e.body, account.mlUserId))
+      .filter((e) => e.status_code === 200 && e.body && isSellable(e.body, account.mlUserId))
       .map((e) => e.body);
   },
 

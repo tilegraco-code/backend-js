@@ -241,8 +241,8 @@ export type MercadolibreItemSearch = {
   paging?: { total?: number; offset?: number; limit?: number };
 };
 
-/** Un elemento del multiget GET /items?ids=: cada id trae su propio código. */
-export type MercadolibreMultigetEntry = { code: number; body: MercadolibreItem };
+/** Un elemento de GET /items/bulk?ids=: cada id trae su propio código. */
+export type MercadolibreBulkEntry = { status_code: number; body: MercadolibreItem };
 
 // ---------- Envíos ----------
 
@@ -255,6 +255,8 @@ export type MercadolibreShippingOption = {
   list_cost?: number;
   currency_id?: string;
   shipping_method_type?: string;
+  /** `address` (a domicilio) o `agency` (retiro en sucursal). */
+  shipping_option_type?: string;
   estimated_delivery_time?: {
     date?: string | null;
     type?: string;
