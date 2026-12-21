@@ -87,6 +87,18 @@ export function prepareText(text: string, log?: FastifyBaseLogger): string {
 }
 
 /**
+ * Contexto por turno de un mensaje post-venta (`context.instructions`). El comprador escribe
+ * desde una venta concreta: sin esto el Buddy le pedía un número que ya tenemos.
+ */
+export function buildSaleInstructions(packId: string): string {
+  return [
+    `[Mensaje post-venta de MercadoLibre. Número de venta de esta conversación: ${packId}]`,
+    '- Si una herramienta pide el número de venta, usá ese. No se lo pidas al comprador.',
+    `- Respondé en menos de ${MAX_MESSAGE_LENGTH} caracteres: lo que pase de ahí se corta.`,
+  ].join('\n');
+}
+
+/**
  * Arma la respuesta pública a una pregunta: lo del agente + la firma estática.
  *
  * El tope de 2000 aplica al total, pero la firma es del cliente y nunca se recorta:

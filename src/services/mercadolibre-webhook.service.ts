@@ -11,7 +11,7 @@ import { FastifyBaseLogger } from 'fastify';
 import { supabase } from '../lib/supabase';
 import type { N8nForwardPayload } from './n8n-forward';
 import { mercadolibreApiService } from './mercadolibre-api.service';
-import { mercadolibreService, prepareText, renderSaleTemplate } from './mercadolibre.service';
+import { buildSaleInstructions, mercadolibreService, prepareText, renderSaleTemplate } from './mercadolibre.service';
 import { parseSaleRules, pickSaleMessage } from './mercadolibre-sale-rules';
 import {
   describeForInbox,
@@ -552,6 +552,7 @@ export const mercadolibreWebhookService = {
             chat_id: chatId,
             nombre: contactName,
             question: contentText,
+            instructions: buildSaleInstructions(packId),
             attachments: stored.length > 0 ? await signAttachments(stored, log) : undefined,
             response_delay_seconds: inbox.response_delay_seconds,
           },
