@@ -12,7 +12,7 @@ import { activeCampaignTracking } from './activecampaign-tracking.service';
 import type { AcTracking } from './activecampaign-tracking.shape';
 import { signState } from '../lib/oauth-state';
 import { findConnection, listConnections, notConnectedMessage } from '../lib/integration-connection';
-import { filterByQuery } from '../lib/text-search';
+import { PARTIAL_MATCH_NOTE, searchByQuery } from '../lib/text-search';
 import { WooCountry, WooCreds, WooError, WooOrder, WooOrderInput, woocommerceApiService } from './woocommerce-api.service';
 import {
   ShapedProduct,
@@ -406,14 +406,18 @@ export const woocommerceService = {
    */
   async searchProducts(clientId: number, query?: string, connectionId?: number | null) {
     const { items, cached, fetched_at, currency } = await this.getProducts(clientId, connectionId);
-    const matches = filterByQuery(items, query);
+    const { items: matches, partial } = searchByQuery(items, query);
     const categories = query?.trim() ? null : countCategories(items);
+    const notes = [
+      partial ? PARTIAL_MATCH_NOTE : null,
+      matches.length > MAX_SEARCH_RESULTS
+        ? `Hay ${matches.length} resultados; se muestran los primeros ${MAX_SEARCH_RESULTS}. Buscá algo más específico.`
+        : null,
+    ].filter(Boolean);
     return {
       items: matches.slice(0, MAX_SEARCH_RESULTS),
       count: matches.length,
-      ...(matches.length > MAX_SEARCH_RESULTS
-        ? { note: `Hay ${matches.length} resultados; se muestran los primeros ${MAX_SEARCH_RESULTS}. Buscá algo más específico.` }
-        : {}),
+      ...(notes.length ? { note: notes.join(' ') } : {}),
       ...(categories ? { categories } : {}),
       currency,
       cached,

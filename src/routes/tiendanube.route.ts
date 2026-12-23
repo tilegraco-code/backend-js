@@ -2,7 +2,7 @@ import { FastifyInstance } from 'fastify';
 import { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { tiendanubeService } from '../services/tiendanube.service';
-import { filterByQuery } from '../lib/text-search';
+import { PARTIAL_MATCH_NOTE, searchByQuery } from '../lib/text-search';
 
 const errorResponseSchema = z.object({ error: z.string() });
 // Tienda que eligió la tool (agent_tools.config.connection_id). Sin él, la principal.
@@ -177,8 +177,15 @@ export async function tiendanubeRoutes(app: FastifyInstance): Promise<void> {
         ]);
         // Compactar (saca imágenes, expone precio/stock/moneda de variants) y luego filtrar.
         const shaped = shapeProducts(payload, currency);
-        const items = filterByQuery(shaped, request.query.query);
-        return { items, count: items.length, cached, fetched_at, currency };
+        const { items, partial } = searchByQuery(shaped, request.query.query);
+        return {
+          items,
+          count: items.length,
+          ...(partial ? { note: PARTIAL_MATCH_NOTE } : {}),
+          cached,
+          fetched_at,
+          currency,
+        };
       } catch (e) {
         return reply.status(404).send({ error: (e as Error).message });
       }
