@@ -165,14 +165,24 @@ export const tiendanubeApiService = {
   },
 
   async fetchProducts(storeId: number, token: string): Promise<unknown[]> {
-    // Snapshot: primera página amplia. La caché evita pegarle más de 1x/hora.
+    // Snapshot del catálogo completo, paginado (TiendaNube topea per_page en 200:
+    // con sólo la primera página, una tienda de 558 productos perdía 358 y el
+    // Buddy decía "no tenemos" cosas que sí había). La caché evita pegarle más de 1x/hora.
     // `fields` (sparse fieldsets) excluye imágenes y demás ruido → caché liviano.
     // Precio/promo/stock viven dentro de variants; attributes da los nombres de opción.
-    return this.requestList(
-      storeId,
-      token,
-      '/products?per_page=200&published=true&fields=id,name,canonical_url,attributes,variants',
-    );
+    const PER_PAGE = 200;
+    const MAX_PAGES = 25; // tope de seguridad: 5000 productos
+    const all: unknown[] = [];
+    for (let page = 1; page <= MAX_PAGES; page++) {
+      const batch = await this.requestList(
+        storeId,
+        token,
+        `/products?per_page=${PER_PAGE}&page=${page}&published=true&fields=id,name,canonical_url,attributes,variants`,
+      );
+      all.push(...batch);
+      if (batch.length < PER_PAGE) break; // última página (o 404 "Last page is N" → [])
+    }
+    return all;
   },
 
   async fetchOrders(storeId: number, token: string): Promise<unknown[]> {
