@@ -34,8 +34,10 @@ Todos reciben `client_id` y, opcional, `ml_user_id`.
 - **Sin verificación de identidad** (decisión de producto, igual que shipnow). Por eso el
   shaping no devuelve nombre, nickname, dirección, DNI ni teléfono del comprador: solo estado,
   productos, montos, fechas y ciudad/provincia.
-- **Búsqueda con respaldo.** Si el filtro `q` de ML no trae nada, se recorren hasta 200
-  publicaciones activas y se filtra el título localmente, tolerando acentos y plurales.
+- **Búsqueda con respaldo.** Si el filtro `q` de ML no trae nada, se busca en un índice de
+  títulos de la cuenta (hasta 1000 publicaciones activas, cacheado 1 h en memoria),
+  tolerando acentos y plurales. Si ningún título tiene todas las palabras, devuelve los que
+  coinciden con más y le avisa al agente. Precio y stock de los resultados se piden en vivo.
 - **Factura.** Solo informa si está cargada. No se manda el archivo porque bajarlo pide el
   token del vendedor, y el comprador ya lo tiene en "Mis compras".
 

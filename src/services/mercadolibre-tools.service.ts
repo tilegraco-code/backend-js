@@ -3,7 +3,7 @@
 // cliente, tenga o no activo el canal de ML: alcanza con la cuenta conectada.
 // Ver docs/mercadolibre-tools.md.
 import { supabase } from '../lib/supabase';
-import { filterByQuery } from '../lib/text-search';
+import { PARTIAL_MATCH_NOTE, searchByQuery } from '../lib/text-search';
 import { MercadolibreApiError, mercadolibreApiService } from './mercadolibre-api.service';
 import { mercadolibreService } from './mercadolibre.service';
 import {
@@ -22,8 +22,12 @@ import {
 import type { MercadolibreItem, MercadolibreOrder, MercadolibrePaymentMethod } from '../types/mercadolibre';
 
 const MAX_SEARCH_RESULTS = 10;
-/** Tope de publicaciones que se recorren cuando el filtro `q` de ML no encuentra nada. */
-const FALLBACK_SCAN = 200;
+/**
+ * Tope de publicaciones del índice de títulos (se usa cuando el filtro `q` de ML no
+ * encuentra nada). 1000 es lo máximo que ML deja paginar por offset sin el modo scan.
+ */
+const TITLE_INDEX_MAX = 1000;
+const TITLE_INDEX_TTL_MS = 60 * 60_000;
 const MAX_PACK_ORDERS = 10;
 const PAYMENT_METHODS_TTL_MS = 24 * 60 * 60_000;
 
@@ -36,6 +40,15 @@ export class MlToolError extends Error {
 }
 
 type Account = { mlUserId: number; siteId: string; nickname: string | null };
+
+/**
+ * Títulos de las publicaciones activas por cuenta, 1 h (como la caché de TiendaNube).
+ * Sólo id + título: precio y stock se piden en vivo para los resultados. En memoria
+ * porque backend-js corre una sola instancia; `building` evita armarlo dos veces a la vez.
+ */
+type TitleIndex = { at: number; entries: { id: string; title: string }[] };
+const titleIndexCache = new Map<number, TitleIndex>();
+const titleIndexBuilding = new Map<number, Promise<TitleIndex>>();
 
 /** Medios de pago por país: no dependen del vendedor y cambian muy poco. */
 const paymentMethodsCache = new Map<string, { at: number; methods: MercadolibrePaymentMethod[] }>();
@@ -152,10 +165,41 @@ export const mercadolibreToolsService = {
     return item;
   },
 
+  /** Índice de títulos de la cuenta (cacheado 1 h). Ver titleIndexCache. */
+  async titleIndex(account: Account, token: string): Promise<TitleIndex> {
+    const cached = titleIndexCache.get(account.mlUserId);
+    if (cached && Date.now() - cached.at < TITLE_INDEX_TTL_MS) return cached;
+    const inFlight = titleIndexBuilding.get(account.mlUserId);
+    if (inFlight) return inFlight;
+
+    const build = (async () => {
+      const ids: string[] = [];
+      for (let offset = 0; offset < TITLE_INDEX_MAX; offset += 100) {
+        const page = await mercadolibreApiService.searchSellerItems(account.mlUserId, token, {
+          limit: 100,
+          offset,
+        });
+        ids.push(...(page.results ?? []));
+        if ((page.results?.length ?? 0) < 100) break;
+      }
+      const items = await this.fetchSellable(ids, account, token);
+      const index = { at: Date.now(), entries: items.map((it) => ({ id: it.id, title: it.title ?? '' })) };
+      titleIndexCache.set(account.mlUserId, index);
+      return index;
+    })();
+    titleIndexBuilding.set(account.mlUserId, build);
+    try {
+      return await build;
+    } finally {
+      titleIndexBuilding.delete(account.mlUserId);
+    }
+  },
+
   /**
    * Busca entre las publicaciones activas. Primero con el filtro `q` de ML; si no trae
-   * nada, recorre las primeras publicaciones y filtra local (tolerante a acentos y
-   * plurales), por si el título no matchea literal.
+   * nada, busca en el índice de títulos de la cuenta (tolerante a acentos y plurales y,
+   * si ningún título tiene todas las palabras, con las mejores coincidencias parciales).
+   * Precio y stock de los resultados siempre en vivo.
    */
   async searchProducts(clientId: number, query: string | undefined, mlUserId?: number | null) {
     const account = await this.resolveAccount(clientId, mlUserId);
@@ -169,30 +213,34 @@ export const mercadolibreToolsService = {
       });
       let items = await this.fetchSellable(res.results ?? [], account, token);
       let total = res.paging?.total ?? items.length;
+      let partial = false;
 
       if (q && items.length === 0) {
-        const ids: string[] = [];
-        for (let offset = 0; offset < FALLBACK_SCAN; offset += 100) {
-          const page = await mercadolibreApiService.searchSellerItems(account.mlUserId, token, {
-            limit: 100,
-            offset,
-          });
-          ids.push(...(page.results ?? []));
-          if ((page.results?.length ?? 0) < 100) break;
-        }
-        const all = await this.fetchSellable(ids, account, token);
-        // Se filtra por el título: el item crudo tiene demasiado ruido (ids, tags, URLs).
-        const matches = all.filter((it) => filterByQuery([{ title: it.title ?? '' }], q).length > 0);
-        items = matches.slice(0, MAX_SEARCH_RESULTS);
+        const { entries } = await this.titleIndex(account, token);
+        // Se busca sólo en el título: el item crudo tiene demasiado ruido (ids, tags, URLs).
+        const found = searchByQuery(entries.map((e) => ({ title: e.title })), q);
+        const titles = new Set(found.items.map((t) => t.title));
+        const matches = entries.filter((e) => titles.has(e.title));
+        partial = found.partial;
         total = matches.length;
+        // En vivo: precio/stock al momento (y descarta lo que se pausó desde que se armó el índice).
+        items = await this.fetchSellable(
+          matches.slice(0, MAX_SEARCH_RESULTS).map((e) => e.id),
+          account,
+          token,
+        );
       }
 
+      const notes = [
+        partial ? PARTIAL_MATCH_NOTE : null,
+        total > items.length
+          ? `Hay ${total} publicaciones; se muestran ${items.length}. Buscá algo más específico.`
+          : null,
+      ].filter(Boolean);
       return {
         items: items.map(shapeSearchItem),
         count: total,
-        ...(total > items.length
-          ? { note: `Hay ${total} publicaciones; se muestran ${items.length}. Buscá algo más específico.` }
-          : {}),
+        ...(notes.length ? { note: notes.join(' ') } : {}),
       };
     } catch (err) {
       throw toToolError(err, 'las publicaciones');
